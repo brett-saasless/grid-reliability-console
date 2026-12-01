@@ -1,0 +1,31 @@
+apiVersion: openslo/v1
+kind: SLO
+metadata:
+  name: gateway-latency
+  displayName: "Requests served under 300 ms"
+spec:
+  service: api-gateway
+  description: "Requests served under 300 ms"
+  indicator:
+    metadata:
+      name: gateway-latency-sli
+    spec:
+      ratioMetric:
+        counter: true
+        good:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(http_server_request_duration_seconds_bucket{service=\"api-gateway\",le=\"0.3\"}[1m]))"
+        total:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(http_server_request_duration_seconds_count{service=\"api-gateway\"}[1m]))"
+  timeWindow:
+    - duration: 30d
+      isRolling: true
+  budgetingMethod: Occurrences
+  objectives:
+    - displayName: "gateway-latency"
+      target: 0.99

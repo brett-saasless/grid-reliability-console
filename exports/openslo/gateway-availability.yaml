@@ -1,0 +1,31 @@
+apiVersion: openslo/v1
+kind: SLO
+metadata:
+  name: gateway-availability
+  displayName: "Public API gateway non-5xx responses"
+spec:
+  service: api-gateway
+  description: "Public API gateway non-5xx responses"
+  indicator:
+    metadata:
+      name: gateway-availability-sli
+    spec:
+      ratioMetric:
+        counter: true
+        good:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(http_server_request_duration_seconds_count{service=\"api-gateway\",http_response_status_code!~\"5..\"}[1m]))"
+        total:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(http_server_request_duration_seconds_count{service=\"api-gateway\"}[1m]))"
+  timeWindow:
+    - duration: 30d
+      isRolling: true
+  budgetingMethod: Occurrences
+  objectives:
+    - displayName: "gateway-availability"
+      target: 0.999

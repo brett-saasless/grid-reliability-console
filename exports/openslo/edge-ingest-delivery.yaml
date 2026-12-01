@@ -1,0 +1,31 @@
+apiVersion: openslo/v1
+kind: SLO
+metadata:
+  name: edge-ingest-delivery
+  displayName: "Telemetry batches delivered within 5 s"
+spec:
+  service: edge-ingest
+  description: "Telemetry batches delivered within 5 s"
+  indicator:
+    metadata:
+      name: edge-ingest-delivery-sli
+    spec:
+      ratioMetric:
+        counter: true
+        good:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(edge_ingest_batches_total{late=\"false\"}[1m]))"
+        total:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(edge_ingest_batches_total[1m]))"
+  timeWindow:
+    - duration: 30d
+      isRolling: true
+  budgetingMethod: Occurrences
+  objectives:
+    - displayName: "edge-ingest-delivery"
+      target: 0.995

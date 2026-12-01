@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "name": "grid-bess-sre",
+  "version": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "ingestedAt": "2026-11-03T20:58:24.266Z",
+      "source": "intake/round-1.md",
+      "reviewedBy": "Brett Evans",
+      "skipped": [
+        "Q1-EN-05",
+        "Q1-RF-02"
+      ],
+      "pending": [],
+      "specialistCandidates": [
+        {
+          "id": "Q1-SP-01",
+          "text": "safety-rules-reviewer | tier-rule and hard-safety-rule changes, refusal paths, import validation | after engineer, before qa\nphysics-plausibility-reviewer | seed and simulator values: units, SoC slopes, ride-through timescales, BESS sizing labelled as parameter | after engineer\nunits-reviewer | unit names in types and fields, single-place scaling, kW/MW and ms/s mixing | after engineer"
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "title": "Project research (verified, labelled)",
+      "path": "role research (kept private)",
+      "roles": [
+        "all"
+      ]
+    },
+    {
+      "title": "Google SRE: STAMP at Google (USENIX ;login: 2024)",
+      "url": "https://usenix.org/publications/loginonline/evolution-sre-google",
+      "roles": [
+        "architect",
+        "engineer",
+        "qa"
+      ]
+    },
+    {
+      "title": "Google SRE Workbook ch.5, Alerting on SLOs",
+      "url": "https://sre.google/workbook/alerting-on-slos/",
+      "roles": [
+        "engineer",
+        "qa"
+      ]
+    },
+    {
+      "title": "van Erp et al., Chaos twin framework, Systems 2026 14 608",
+      "url": "https://doi.org/10.3390/systems14060608",
+      "roles": [
+        "pm",
+        "architect",
+        "engineer",
+        "qa"
+      ]
+    },
+    {
+      "title": "Canny (MathWorks), Simulation and Automation for STPA, MIT STAMP 2026",
+      "url": "https://psas.scripts.mit.edu/home/wp-content/uploads/2026/2026-03-25-1135__Leveraging_Simulation_and_Automation_for_STPA__PUB.pdf",
+      "roles": [
+        "architect",
+        "engineer",
+        "qa"
+      ]
+    },
+    {
+      "title": "Sandia/PNNL/APS, Grid-scale ESS hazard analysis (STPA), SAND2020-9360",
+      "url": "https://www.osti.gov/biblio/1662020",
+      "roles": [
+        "architect",
+        "qa"
+      ]
+    },
+    {
+      "title": "NERC Level 2 large-load alert aggregated report",
+      "url": "https://www.nerc.com/globalassets/programs/bpsa/alerts/2025/aggregated-report-level-2-large-load-interconnection-study-commissioning-and-operations.pdf",
+      "roles": [
+        "pm",
+        "architect",
+        "qa"
+      ]
+    },
+    {
+      "title": "SolVRT, ride-through controller synthesis (arXiv 2608.07289)",
+      "url": "https://arxiv.org/abs/2608.07289",
+      "roles": [
+        "architect",
+        "engineer"
+      ]
+    },
+    {
+      "title": "Grid-forming data-center UPS (arXiv 2512.16497)",
+      "url": "https://arxiv.org/abs/2512.16497",
+      "roles": [
+        "engineer",
+        "qa"
+      ]
+    },
+    {
+      "title": "Data-center load-reduction attribution (arXiv 2610.38216)",
+      "url": "https://arxiv.org/abs/2610.38216",
+      "roles": [
+        "architect",
+        "engineer"
+      ]
+    },
+    {
+      "title": "OpenSLO specification",
+      "url": "https://github.com/OpenSLO/OpenSLO",
+      "roles": [
+        "engineer"
+      ]
+    },
+    {
+      "title": "Go 1.26 release notes",
+      "url": "https://go.dev/doc/go1.26",
+      "roles": [
+        "engineer"
+      ]
+    },
+    {
+      "title": "CUE documentation",
+      "url": "https://cuelang.org/docs/",
+      "roles": [
+        "engineer"
+      ]
+    },
+    {
+      "title": "SunSpec Modbus IEEE 1547-2018 profile guide (scale factors)",
+      "url": "https://sunspec.org/wp-content/uploads/2025/01/SunSpec-Modbus-IEEE-1547-2018-Profile-Specification-and-Implementation-Guide-v1.1-1.pdf",
+      "roles": [
+        "engineer",
+        "qa"
+      ]
+    },
+    {
+      "title": "COMTRADE (IEEE C37.111 / IEC 60255-24) overview",
+      "url": "https://en.wikipedia.org/wiki/Comtrade",
+      "roles": [
+        "engineer"
+      ]
+    },
+    {
+      "title": "WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/",
+      "roles": [
+        "ux",
+        "ui",
+        "qa"
+      ]
+    }
+  ],
+  "description": "Site reliability engineering for grid-interactive hyperscale data centers. Each building pairs IT load with an onsite battery energy storage system (BESS) that rides through grid disturbances and delivers demand response. The software spans Go platform services (public API gateway, auth, edge ingest) on cloud Kubernetes and on-prem Kubernetes, plus tooling that touches cyber-physical systems: BESS, inverters (PCS), PLCs and microgrid controls. It differs from ordinary web work in five ways: - Failures can be physical: fire, equipment damage, or a load loss the grid operator sees. - Behaviour spans timescales from milliseconds (ride-through) to hours (battery duration). - Most early validation happens against simulators and digital twins, because sites are pre-operational. - Grid reliability evidence (commissioning tests, ride-through records) is heading toward mandatory NERC standards. - Some failure classes may never be injected on real hardware."
+}

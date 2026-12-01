@@ -1,0 +1,181 @@
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "../api";
+import type { Refusal } from "../types";
+
+// AskMe: a side panel that answers questions about this app and its code.
+// The conversation lives only in this panel; the server keeps none of it.
+
+interface Turn { role: "user" | "assistant"; text: string }
+
+const starters = [
+  "What does this app do, in two sentences?",
+  "Why use STPA for a battery-backed data center?",
+  "Who built this, and how?",
+  "Where is the commissioning readiness logic in the code?",
+];
+
+// linkify turns bare https links into anchors without rendering any HTML
+// from the answer.
+function linkify(text: string): ReactNode[] {
+  return text.split(/(https:\/\/[^\s)>\]]+)/g).map((part, i) =>
+    part.startsWith("https://") ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : <Fragment key={i}>{part}</Fragment>,
+  );
+}
+
+async function ask(ws: string, turns: Turn[], onText: (t: string) => void): Promise<{ refused?: boolean; truncated?: boolean }> {
+  const res = await fetch(`/api/w/${ws}/askme`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: turns }),
+  });
+  if (!res.ok || !res.body) {
+    let b: { refusal?: Refusal; error?: string } = {};
+    try {
+      b = await res.json();
+    } catch {
+      // not JSON: fall through to the status
+    }
+    throw new ApiError(res.status, b);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line) as { t: string; v?: string; refused?: boolean; truncated?: boolean };
+      if (ev.t === "text" && ev.v) onText(ev.v);
+      else if (ev.t === "error") throw new Error(ev.v ?? "AskMe could not answer.");
+      else if (ev.t === "done") return { refused: ev.refused, truncated: ev.truncated };
+    }
+  }
+  throw new Error("The answer was cut off; try again.");
+}
+
+export function AskMe({ ws }: { ws: string }) {
+  const [open, setOpen] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    input.current?.focus();
+    // Escape closes the panel when focus is in it or on its button, never
+    // when another dialog or menu has focus.
+    const onKey = (e: KeyboardEvent) => {
+      const at = document.activeElement;
+      const ours = at === button.current || (at !== null && panel.current?.contains(at));
+      if (e.key === "Escape" && ours) {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    // The panel takes its own column on wide screens, so it never hides the
+    // control that has focus; on narrow ones it covers the page, which is
+    // made inert until the panel closes.
+    document.body.classList.add("askme-open");
+    const narrow = window.matchMedia("(max-width: 899px)").matches;
+    const page = document.querySelector(".layout");
+    if (narrow) page?.setAttribute("inert", "");
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.classList.remove("askme-open");
+      page?.removeAttribute("inert");
+    };
+  }, [open]);
+  useEffect(() => {
+    log.current?.scrollTo({ top: log.current.scrollHeight });
+  }, [turns]);
+
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+
+  const send = async (q: string) => {
+    const question = q.trim();
+    if (!question || busy) return;
+    const history: Turn[] = [...turns, { role: "user", text: question }];
+    setTurns([...history, { role: "assistant", text: "" }]);
+    setDraft("");
+    setErr(null);
+    setBusy(true);
+    input.current?.focus(); // a clicked starter question is about to disappear
+    setStatus("Answering…");
+    try {
+      let got = "";
+      const r = await ask(ws, history, (t) => {
+        got += t;
+        setTurns((ts) => ts.map((x, i) => (i === ts.length - 1 ? { ...x, text: x.text + t } : x)));
+      });
+      if (!got.trim()) {
+        // No answer text (a decline): drop the exchange so the next question
+        // still sends a valid conversation.
+        setTurns(history.slice(0, -1));
+        setStatus(r.refused ? "AskMe declined to answer that. Try asking about the app another way." : "AskMe had no answer for that.");
+      } else {
+        setStatus(r.refused ? "AskMe declined to finish that answer." : r.truncated ? "Answer complete (cut short)." : "Answer complete.");
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+      setStatus("");
+      setTurns(history.slice(0, -1)); // drop the unanswered question so the next one still alternates
+      setDraft(question);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button ref={button} className="askme-btn" aria-expanded={open} aria-controls="askme-panel" onClick={() => (open ? close() : setOpen(true))}>AskMe</button>
+      {open && (
+        <aside id="askme-panel" ref={panel} className="askme" aria-label="AskMe: questions about this app">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h2 style={{ margin: 0 }}>AskMe</h2>
+            <button onClick={close} aria-label="Close AskMe">Close</button>
+          </div>
+          <p className="small muted">Answers about this app and its code, from Claude, using the project's public docs and code map. It can't see or change your workspace, and it can be wrong. Other topics: use your own AI assistant. Don't type personal or confidential information.</p>
+          <div className="askme-log" ref={log}>
+            {turns.length === 0 && (
+              <ul className="askme-starters" aria-label="Example questions">
+                {starters.map((s) => <li key={s}><button onClick={() => send(s)} disabled={busy}>{s}</button></li>)}
+              </ul>
+            )}
+            {turns.map((t, i) => (
+              <div key={i} className={`askme-msg ${t.role}`}>
+                <div className="small muted">{t.role === "user" ? "You" : "AskMe"}</div>
+                <div className="askme-text">{t.text ? linkify(t.text) : busy && i === turns.length - 1 ? <span className="muted">…</span> : null}</div>
+              </div>
+            ))}
+          </div>
+          <p className="small" role="status" aria-live="polite">{status}</p>
+          {err && <p className="small" role="alert" style={{ color: "var(--crit-fg)" }}>{err}</p>}
+          <form onSubmit={(e) => { e.preventDefault(); send(draft); }}>
+            <label htmlFor="askme-input" className="small">Your question</label>
+            <textarea id="askme-input" ref={input} rows={3} maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(draft); } }} style={{ width: "100%" }} />
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <button type="button" onClick={() => { setTurns([]); setErr(null); setStatus(""); }} disabled={busy || turns.length === 0}>New conversation</button>
+              <button type="submit" className="primary" disabled={busy || !draft.trim()}>Ask</button>
+            </div>
+          </form>
+        </aside>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,43 @@
+# Hosted demo: one small Fly.io machine with a volume (R52, R61).
+app = "gridrc-demo"
+primary_region = "sjc"
+
+[build]
+
+[env]
+  GRIDRC_MODE = "hosted"
+  GRIDRC_DATA_DIR = "/data"
+  GRIDRC_MAX_WORKSPACES = "50"
+  GRIDRC_IDLE_DAYS = "30"
+  GRIDRC_SIM_JOBS = "2"
+  GRIDRC_SWEEP_TIMEOUT_S = "30"
+  GRIDRC_EDITS_PER_MINUTE = "60"
+  GRIDRC_IMPORT_MAX_MB = "5"
+  GRIDRC_MAX_LOADED = "8"
+  # Per-visitor limits read Fly-Client-IP. AskMe: fly secrets set GRIDRC_ASKME_API_KEY=...
+  GRIDRC_TRUST_PROXY = "1"
+  # Memory split of the 512 MB machine (security finding C7): the server
+  # 300 MiB, plus at most two CUE validator children at 96 MB each.
+  GOMEMLIMIT = "300MiB"
+
+[[mounts]]
+  source = "gridrc_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -1,0 +1,12 @@
+.toolchain/
+web/node_modules/
+web/dist/*
+!web/dist/.keep
+data/
+gen/
+/server
+/gridrc
+*.test
+web/test-results/
+web/playwright-report/
+bin/

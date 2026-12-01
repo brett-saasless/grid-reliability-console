@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="leadership persona avatar">
+  <circle cx="50" cy="50" r="50" fill="#e3e3ea"/>
+  <path d="M18 100c2-20 15-32 32-32s30 12 32 32z" fill="#2e3440"/>
+  <rect x="44" y="56" width="12" height="12" rx="4" fill="#d8a487"/>
+  <ellipse cx="50" cy="44" rx="18" ry="20" fill="#d8a487"/>
+  <path d="M31 39c1-12 9-19 19-19s18 7 19 19c-5-6-11-8-19-8s-14 2-19 8z" fill="#b9b2a8"/>
+  <circle cx="43" cy="46" r="1.8" fill="#15181d"/><circle cx="57" cy="46" r="1.8" fill="#15181d"/>
+  <path d="M45 54q5 3 10 0" stroke="#15181d" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+  <path d="M50 66l-4 6 4 14 4-14z" fill="#a4423a"/>
+</svg>

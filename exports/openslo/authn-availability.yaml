@@ -1,0 +1,31 @@
+apiVersion: openslo/v1
+kind: SLO
+metadata:
+  name: authn-availability
+  displayName: "Token issuance success"
+spec:
+  service: authn
+  description: "Token issuance success"
+  indicator:
+    metadata:
+      name: authn-availability-sli
+    spec:
+      ratioMetric:
+        counter: true
+        good:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(authn_token_requests_total{result=\"ok\"}[1m]))"
+        total:
+          metricSource:
+            type: Prometheus
+            spec:
+              query: "sum(rate(authn_token_requests_total[1m]))"
+  timeWindow:
+    - duration: 30d
+      isRolling: true
+  budgetingMethod: Occurrences
+  objectives:
+    - displayName: "authn-availability"
+      target: 0.9995

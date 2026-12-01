@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "pass": 1,
+  "verdict": "findings",
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "high",
+      "criterion": "Errors",
+      "where": "## UX flows → Confirm a tier (line 60), vs. Switch persona (line 54) and Architecture → Cross-cutting (line 46)",
+      "issue": "R63 is explicit: \"The UI hides controls a persona cannot use.\" The design's Switch persona flow restates that (\"the UI hides controls that role cannot use\") and Cross-cutting assumes it (\"Edit rights are enforced server-side... regardless of what the UI hides\"). But Confirm a tier contradicts both: \"any other persona sees a disabled control, and an API attempt gets a visible refusal naming the rule\" — a visible, disabled control is a different treatment than a hidden one. Switch persona's own edge case then undercuts its first sentence too: it uses the identical example (\"confirming a BESS-touching tier as infra, say\") and describes it being \"refused with the rule ID,\" which only happens if the control was reachable, not hidden. The doc asserts hidden in three places and shows refused/disabled in the one place it gets concrete, so a reader can't tell which treatment the tier-confirmation control (and by extension every other role-gated control) actually gets.",
+      "fix": "Pick one treatment and make all three passages agree. If the hide rule (R63) governs, change Confirm a tier to: \"any other persona does not see the confirm control at all; an API attempt gets a visible refusal naming the rule\" and drop the Switch persona edge case's implied UI refusal (or move it to describe only the API/import path). If disabled-with-refusal is actually the intended UI pattern for this hero flow, say so as an explicit, named exception to R63 rather than leaving Cross-cutting and Switch persona stating the hide rule unqualified."
+    },
+    {
+      "id": "F2",
+      "severity": "medium",
+      "criterion": "Omissions",
+      "where": "## UX flows → Review the audit trail (line 78), vs. this run's wireframes/audit.html",
+      "issue": "The flow text says the audit screen lists \"every persona creation, role change, switch, and tier or safety-rule confirmation\" — four entry kinds. The audit wireframe for this same route already renders a fifth kind the text never names: an import event (\"import / n/a / imported GameDay result GD-006 -- unconfirmed\"). R64 makes imported GameDay/commissioning records a named, audited category (\"imported, unconfirmed\" until a correctly-roled persona confirms them), and that later confirmation is itself a confirmation event gating R23's fidelity gate — not a tier or safety-rule confirmation, so it falls outside the text's own list. The linked asset is ahead of the direction doc's prose.",
+      "fix": "Add import events and evidence/insight (GameDay or commissioning record) confirmations to the Review the audit trail flow's list, recording the same name/role/timestamp the tier-confirmation entries get, so the text matches what audit.html already shows and what R23/R64 require to be audited."
+    }
+  ]
+}

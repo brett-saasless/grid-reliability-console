@@ -1,0 +1,1 @@
+export const roleLabel: Record<string, string> = { sre: "SRE", infra: "Infra", "controls-ee": "Controls/EE", "service-team": "Service team", compliance: "Compliance", leadership: "Leadership", product: "Product" };

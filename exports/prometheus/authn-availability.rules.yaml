@@ -1,0 +1,82 @@
+groups:
+  - name: slo-authn-availability
+    rules:
+      - record: slo:sli_error:ratio_rate5m
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[5m]))) / (sum(rate(authn_token_requests_total[5m]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - record: slo:sli_error:ratio_rate30m
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[30m]))) / (sum(rate(authn_token_requests_total[30m]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - record: slo:sli_error:ratio_rate1h
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[1h]))) / (sum(rate(authn_token_requests_total[1h]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - record: slo:sli_error:ratio_rate2h
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[2h]))) / (sum(rate(authn_token_requests_total[2h]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - record: slo:sli_error:ratio_rate6h
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[6h]))) / (sum(rate(authn_token_requests_total[6h]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - record: slo:sli_error:ratio_rate1d
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[1d]))) / (sum(rate(authn_token_requests_total[1d]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - record: slo:sli_error:ratio_rate3d
+        expr: 1 - ((sum(rate(authn_token_requests_total{result="ok"}[3d]))) / (sum(rate(authn_token_requests_total[3d]))))
+        labels:
+          slo: authn-availability
+          service: authn
+      - alert: SLOBurnRatePage1h
+        expr: |
+          slo:sli_error:ratio_rate1h{slo="authn-availability"} > (14.4 * 0.0005)
+          and
+          slo:sli_error:ratio_rate5m{slo="authn-availability"} > (14.4 * 0.0005)
+        labels:
+          severity: page
+          slo: authn-availability
+          service: authn
+        annotations:
+          summary: "authn-availability burning error budget at >14.4x over 1h and 5m"
+      - alert: SLOBurnRatePage6h
+        expr: |
+          slo:sli_error:ratio_rate6h{slo="authn-availability"} > (6 * 0.0005)
+          and
+          slo:sli_error:ratio_rate30m{slo="authn-availability"} > (6 * 0.0005)
+        labels:
+          severity: page
+          slo: authn-availability
+          service: authn
+        annotations:
+          summary: "authn-availability burning error budget at >6x over 6h and 30m"
+      - alert: SLOBurnRateTicket1d
+        expr: |
+          slo:sli_error:ratio_rate1d{slo="authn-availability"} > (3 * 0.0005)
+          and
+          slo:sli_error:ratio_rate2h{slo="authn-availability"} > (3 * 0.0005)
+        labels:
+          severity: ticket
+          slo: authn-availability
+          service: authn
+        annotations:
+          summary: "authn-availability burning error budget at >3x over 1d and 2h"
+      - alert: SLOBurnRateTicket3d
+        expr: |
+          slo:sli_error:ratio_rate3d{slo="authn-availability"} > (1 * 0.0005)
+          and
+          slo:sli_error:ratio_rate6h{slo="authn-availability"} > (1 * 0.0005)
+        labels:
+          severity: ticket
+          slo: authn-availability
+          service: authn
+        annotations:
+          summary: "authn-availability burning error budget at >1x over 3d and 6h"

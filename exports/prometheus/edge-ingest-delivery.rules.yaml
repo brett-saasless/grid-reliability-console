@@ -1,0 +1,82 @@
+groups:
+  - name: slo-edge-ingest-delivery
+    rules:
+      - record: slo:sli_error:ratio_rate5m
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[5m]))) / (sum(rate(edge_ingest_batches_total[5m]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - record: slo:sli_error:ratio_rate30m
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[30m]))) / (sum(rate(edge_ingest_batches_total[30m]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - record: slo:sli_error:ratio_rate1h
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[1h]))) / (sum(rate(edge_ingest_batches_total[1h]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - record: slo:sli_error:ratio_rate2h
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[2h]))) / (sum(rate(edge_ingest_batches_total[2h]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - record: slo:sli_error:ratio_rate6h
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[6h]))) / (sum(rate(edge_ingest_batches_total[6h]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - record: slo:sli_error:ratio_rate1d
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[1d]))) / (sum(rate(edge_ingest_batches_total[1d]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - record: slo:sli_error:ratio_rate3d
+        expr: 1 - ((sum(rate(edge_ingest_batches_total{late="false"}[3d]))) / (sum(rate(edge_ingest_batches_total[3d]))))
+        labels:
+          slo: edge-ingest-delivery
+          service: edge-ingest
+      - alert: SLOBurnRatePage1h
+        expr: |
+          slo:sli_error:ratio_rate1h{slo="edge-ingest-delivery"} > (14.4 * 0.005)
+          and
+          slo:sli_error:ratio_rate5m{slo="edge-ingest-delivery"} > (14.4 * 0.005)
+        labels:
+          severity: page
+          slo: edge-ingest-delivery
+          service: edge-ingest
+        annotations:
+          summary: "edge-ingest-delivery burning error budget at >14.4x over 1h and 5m"
+      - alert: SLOBurnRatePage6h
+        expr: |
+          slo:sli_error:ratio_rate6h{slo="edge-ingest-delivery"} > (6 * 0.005)
+          and
+          slo:sli_error:ratio_rate30m{slo="edge-ingest-delivery"} > (6 * 0.005)
+        labels:
+          severity: page
+          slo: edge-ingest-delivery
+          service: edge-ingest
+        annotations:
+          summary: "edge-ingest-delivery burning error budget at >6x over 6h and 30m"
+      - alert: SLOBurnRateTicket1d
+        expr: |
+          slo:sli_error:ratio_rate1d{slo="edge-ingest-delivery"} > (3 * 0.005)
+          and
+          slo:sli_error:ratio_rate2h{slo="edge-ingest-delivery"} > (3 * 0.005)
+        labels:
+          severity: ticket
+          slo: edge-ingest-delivery
+          service: edge-ingest
+        annotations:
+          summary: "edge-ingest-delivery burning error budget at >3x over 1d and 2h"
+      - alert: SLOBurnRateTicket3d
+        expr: |
+          slo:sli_error:ratio_rate3d{slo="edge-ingest-delivery"} > (1 * 0.005)
+          and
+          slo:sli_error:ratio_rate6h{slo="edge-ingest-delivery"} > (1 * 0.005)
+        labels:
+          severity: ticket
+          slo: edge-ingest-delivery
+          service: edge-ingest
+        annotations:
+          summary: "edge-ingest-delivery burning error budget at >1x over 3d and 6h"
