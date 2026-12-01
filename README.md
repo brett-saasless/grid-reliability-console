@@ -8,9 +8,12 @@ control structure → unsafe control action → loss scenario → human-confirme
 
 ## Run it
 
+**Try it in your browser, free:** [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/brett-saasless/grid-reliability-console?quickstart=1). GitHub builds the app on your own Codespaces allowance (a GitHub login, about three minutes the first time) and opens it in a new tab. AskMe is off there because it needs the owner's API key.
+
 | How | Command | Then open |
 |---|---|---|
 | One command (local) | `make run` (builds the frontend and the binary, serves on :8080) | http://localhost:8080 |
+| GitHub Codespaces | the button above (`.devcontainer/` builds with `make build` and starts the server) | the forwarded port 8080 tab |
 | Docker | `docker build -t gridrc . && docker run -p 8080:8080 -v gridrc:/data gridrc` | http://localhost:8080 |
 | Dev | `make dev` (Go API on :8080 + Vite on :5173, proxied) | http://localhost:5173 |
 | Hosted (Railway) | Deploy this repo on Railway; see [Hosted on Railway](#hosted-on-railway) | the Railway URL |
