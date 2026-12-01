@@ -17,7 +17,10 @@
     "memory": "4gb"
   },
   "postCreateCommand": "make build",
-  "postStartCommand": "setsid nohup sh -c 'while [ ! -x bin/gridrc ]; do sleep 2; done; exec ./bin/gridrc' > /tmp/gridrc.log 2>&1 < /dev/null &",
+  "waitFor": "postCreateCommand",
+  "postAttachCommand": {
+    "server": "pgrep -x gridrc > /dev/null || ./bin/gridrc"
+  },
   "forwardPorts": [
     8080
   ],
