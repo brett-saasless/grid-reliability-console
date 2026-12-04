@@ -69,6 +69,8 @@ async function ask(
 
 export function AskMe({ ws }: { ws: string }) {
   const [open, setOpen] = useState(false);
+  // The launch pulse runs until it ends (15 s, CSS) or AskMe is first opened.
+  const [opened, setOpened] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -163,11 +165,19 @@ export function AskMe({ ws }: { ws: string }) {
     <>
       <button
         ref={button}
-        className="askme-btn"
+        className={opened ? "askme-btn" : "askme-btn askme-pulse"}
         aria-expanded={open}
         aria-controls="askme-panel"
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => {
+          setOpened(true);
+          if (open) close();
+          else setOpen(true);
+        }}
       >
+        <svg className="askme-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M8 1.5l1.4 3.9 3.9 1.4-3.9 1.4L8 12.1 6.6 8.2 2.7 6.8l3.9-1.4z" />
+          <path d="M13 10.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" />
+        </svg>
         AskMe
       </button>
       {open && (

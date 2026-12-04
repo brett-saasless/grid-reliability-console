@@ -836,6 +836,31 @@ td a:not(.mono) {
 /* AskMe side panel */
 .askme-btn {
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.askme-icon {
+  fill: var(--trace);
+  flex: none;
+}
+/* A subtle glow on launch: six 2.5 s pulses, 15 s in all, then it stops. */
+.askme-pulse {
+  animation: askme-glow 2.5s ease-in-out 6;
+}
+@keyframes askme-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--trace) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 8px 3px color-mix(in srgb, var(--trace) 45%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .askme-pulse {
+    animation: none;
+  }
 }
 .askme {
   position: fixed;
