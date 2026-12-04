@@ -26,7 +26,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	if cfg.Port != 8080 || cfg.Mode != modeLocal || !cfg.Local() || cfg.SimJobs != 2 ||
 		cfg.SweepTimeout != 30*time.Second || cfg.ImportMaxBytes != 5<<20 ||
-		cfg.MetricsAddr != "127.0.0.1:9464" || cfg.TrustProxy || cfg.AskMe.APIKey != "" {
+		cfg.MetricsAddr != "127.0.0.1:9464" || cfg.TrustProxy || cfg.Ephemeral || cfg.AskMe.APIKey != "" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	if cfg.Addr() != ":8080" {
@@ -40,6 +40,7 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 		"GRIDRC_MODE":         "prod",
 		"PORT":                "0",
 		"GRIDRC_TRUST_PROXY":  "yes please",
+		"GRIDRC_EPHEMERAL":    "maybe",
 		"GRIDRC_METRICS_ADDR": "0.0.0.0:9464",
 	}
 	_, err := loadConfig(func(k string) string { return env[k] })
@@ -54,12 +55,12 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 }
 
 func TestLoadConfigHosted(t *testing.T) {
-	env := map[string]string{"GRIDRC_MODE": "hosted", "GRIDRC_TRUST_PROXY": "1", "PORT": "9000"}
+	env := map[string]string{"GRIDRC_MODE": "hosted", "GRIDRC_TRUST_PROXY": "1", "GRIDRC_EPHEMERAL": "1", "PORT": "9000"}
 	cfg, err := loadConfig(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Local() || !cfg.TrustProxy || cfg.Addr() != ":9000" {
+	if cfg.Local() || !cfg.TrustProxy || !cfg.Ephemeral || cfg.Addr() != ":9000" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }

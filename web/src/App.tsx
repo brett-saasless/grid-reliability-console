@@ -95,14 +95,14 @@ const workspaceFromCookie = () =>
 function Landing() {
   const navigate = useNavigate();
   const action = useAction();
-  const [idleDays, setIdleDays] = useState<number | null>(null);
+  const [retention, setRetention] = useState<{ idleDays: number; ephemeral: boolean } | null>(null);
   const existing = workspaceFromCookie();
   useEffect(() => {
     if (existing) navigate(`/w/${existing}`, { replace: true });
   }, [existing, navigate]);
   useEffect(() => {
     loadMeta().then(
-      (m) => setIdleDays(m.idleDays),
+      (m) => setRetention({ idleDays: m.idleDays, ephemeral: m.ephemeral }),
       () => undefined, // the sentence is simply left out
     );
   }, []);
@@ -132,8 +132,10 @@ function Landing() {
         </p>
         <p className="small">
           On the hosted site, anyone with your workspace link can open it, so type only made-up data.
-          {idleDays !== null && ` Idle workspaces are deleted after ${idleDays} days.`} Export is one click in
-          Settings, and a keep pin exempts a workspace. You can delete yours at any time.
+          {retention?.ephemeral
+            ? " This demo server keeps no disk, so every workspace is wiped when it restarts or sleeps, often after about 15 quiet minutes. Export from Settings to keep your work."
+            : `${retention ? ` Idle workspaces are deleted after ${retention.idleDays} days.` : ""} Export is one click in Settings, and a keep pin exempts a workspace.`}{" "}
+          You can delete yours at any time.
         </p>
         <div className="avatar-row" aria-label="Personas you can act as">
           {(Object.entries(avatars) as [Role, string][]).map(([role, src]) => (
@@ -274,6 +276,13 @@ function JobBar() {
 function ExpiryNotice() {
   const { meta, info } = useWorkspace();
   if (meta.local) return null;
+  if (meta.ephemeral)
+    return (
+      <div className="notice small">
+        This demo resets when the server restarts or sleeps, often after about 15 quiet minutes. Export from
+        Settings to keep your work.
+      </div>
+    );
   const deletesOn = new Date(info.expiresAtMs).toISOString().slice(0, 10);
   return (
     <div className="notice small">

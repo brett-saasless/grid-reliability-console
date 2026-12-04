@@ -38,7 +38,11 @@ type config struct {
 	ImportMaxBytes int64
 	MetricsAddr    string
 	TrustProxy     bool
-	AskMe          askme.Config
+	// Ephemeral says the data directory does not survive a restart (Cloud
+	// Run, Codespaces after a rebuild), so the UI promises a reset, not a
+	// retention period it cannot keep.
+	Ephemeral bool
+	AskMe     askme.Config
 }
 
 // Local reports whether the server runs in local mode.
@@ -64,6 +68,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		EditsPerMinute: e.int("GRIDRC_EDITS_PER_MINUTE", 60, 1, 100_000),
 		ImportMaxBytes: int64(e.int("GRIDRC_IMPORT_MAX_MB", 5, 1, 1024)) << 20,
 		TrustProxy:     e.bool("GRIDRC_TRUST_PROXY", false),
+		Ephemeral:      e.bool("GRIDRC_EPHEMERAL", false),
 		AskMe: askme.Config{
 			APIKey:      getenv("GRIDRC_ASKME_API_KEY"),
 			Model:       e.str("GRIDRC_ASKME_MODEL", askme.DefaultModel),
@@ -91,6 +96,7 @@ func (c config) log(log *slog.Logger) {
 		"data_dir", c.DataDir,
 		"max_workspaces", c.MaxWorkspaces,
 		"idle_days", c.IdleDays,
+		"ephemeral", c.Ephemeral,
 		"max_loaded", c.MaxLoaded,
 		"sim_jobs", c.SimJobs,
 		"sweep_timeout", c.SweepTimeout.String(),

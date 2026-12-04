@@ -153,6 +153,7 @@ func run(cfg config, log *slog.Logger) error {
 		Jobs:           queue,
 		AskMe:          ask,
 		TrustProxy:     cfg.TrustProxy,
+		Ephemeral:      cfg.Ephemeral,
 	}, mgr, sp, nc, log)
 
 	mux := http.NewServeMux()

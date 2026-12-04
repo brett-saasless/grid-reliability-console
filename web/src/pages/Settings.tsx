@@ -61,12 +61,18 @@ export default function Settings() {
         <div>
           {meta.local
             ? "local: no eviction, no rate limits"
-            : `hosted: ${meta.editsPerMinute} edits per minute, imports up to ${meta.importMaxBytes >> 20} MB, idle expiry after ${meta.idleDays} days`}
+            : `hosted: ${meta.editsPerMinute} edits per minute, imports up to ${meta.importMaxBytes >> 20} MB, ${meta.ephemeral ? "workspaces reset when the server restarts" : `idle expiry after ${meta.idleDays} days`}`}
         </div>
         {!meta.local && (
           <>
             <div>Expires</div>
-            <div>{info.pinned ? "never (pinned)" : fmtTime(info.expiresAtMs)}</div>
+            <div>
+              {meta.ephemeral
+                ? "when the server next restarts"
+                : info.pinned
+                  ? "never (pinned)"
+                  : fmtTime(info.expiresAtMs)}
+            </div>
             <div>Keep pin</div>
             <div>
               <ActionButton

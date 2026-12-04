@@ -511,6 +511,8 @@ export interface Meta {
   importMaxBytes: number;
   idleDays: number;
   askme: boolean;
+  /** The server keeps no disk across restarts, so workspaces reset. */
+  ephemeral: boolean;
 }
 export interface Refusal {
   ruleId: string;

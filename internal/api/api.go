@@ -88,6 +88,8 @@ type Config struct {
 	// header (Fly-Client-IP, else the last X-Forwarded-For entry). Set it only
 	// behind a proxy that sets them, or visitors could forge their address.
 	TrustProxy bool
+	// Ephemeral reports that workspaces are lost when the server restarts.
+	Ephemeral bool
 }
 
 // Server holds the handlers' dependencies.
@@ -348,6 +350,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 		"signals": sim.Channels, "burnAlerts": s.specs.BurnAlerts, "local": s.cfg.Local, "sweepLimits": sim.SweepLimits,
 		"maxSweepRuns": sim.MaxSweepRuns, "editsPerMinute": s.cfg.EditsPerMinute, "importMaxBytes": s.cfg.ImportMaxBytes,
 		"idleDays": s.mgr.Config().IdleDays, "askme": s.cfg.AskMe != nil,
+		"ephemeral": s.cfg.Ephemeral,
 	})
 }
 

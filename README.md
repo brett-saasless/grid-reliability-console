@@ -65,6 +65,7 @@ Every variable is read once at startup. A malformed or out-of-range value stops 
 | `GRIDRC_AUTO_REANALYSE_MS` | 1500 | quiet period after an edit before stale results are re-analysed automatically; `0` turns it off |
 | `GRIDRC_EDITS_PER_MINUTE` | 60 | per-workspace write limit (hosted only) |
 | `GRIDRC_IMPORT_MAX_MB` | 5 | import size cap |
+| `GRIDRC_EPHEMERAL` | false | the data directory does not survive a restart (Cloud Run): the UI says workspaces reset instead of promising the idle period |
 | `GRIDRC_TRUST_PROXY` | false | read the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Railway or Fly |
 | `GRIDRC_ASKME_API_KEY` | unset | Anthropic API key for AskMe; unset means AskMe is off and its button is hidden. Set it as a secret, never in a committed file |
 | `GRIDRC_ASKME_MODEL` | `claude-sonnet-5-5` | model AskMe calls |
