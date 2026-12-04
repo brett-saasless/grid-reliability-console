@@ -129,6 +129,11 @@ test("promotion is gated on fidelity, and compliance is read-only", async ({ pag
 test("the product manager lands on plant and commissioning readiness", async ({ page }) => {
   await start(page);
   const product = await asPersona(page, PERSONAS.product.name);
+  // Her landing is the page itself: the address and the side menu name it.
+  await expect(page).toHaveURL(new RegExp(`/as/${PERSONAS.product.id}/commissioning$`));
+  await expect(
+    page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Plant & commissioning" }),
+  ).toHaveAttribute("aria-current", "page");
   // Dates are measured against the scenario's own date, so the countdown is
   // fixed and never negative however long after the seed this runs.
   await expect(page.getByTestId("headline")).toHaveText(
@@ -231,7 +236,10 @@ test("AskMe streams an answer and is hidden when the server has no key", async (
   await expect(panel).toContainText("agents he directed");
   await expect(panel.getByRole("link", { name: /README\.md/ })).toHaveAttribute("rel", "noopener noreferrer");
   // The open page rides along; the persona is in the X-Persona header, and no workspace ID or data is sent.
-  expect(sent).toEqual({ messages: [{ role: "user", text: "Who built this, and how?" }], page: "Dashboard (/)" });
+  expect(sent).toEqual({
+    messages: [{ role: "user", text: "Who built this, and how?" }],
+    page: "Dashboard (/)",
+  });
   for (const theme of ["light", "dark"]) {
     await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
     const r = await new AxeBuilder({ page }).include(".askme").withTags(WCAG_TAGS).analyze();

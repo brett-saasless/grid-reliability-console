@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { AttentionItem } from "../components/AttentionItem";
 import { Num } from "../components/Num";
 import { Chip, type Tone } from "../components/Status";
@@ -8,7 +8,6 @@ import { roleName } from "../roles";
 import { isOpenIncident, metricStateLabel } from "../selectors";
 import { useWorkspace } from "../store";
 import type { Metric } from "../types";
-import Commissioning from "./Commissioning";
 
 // Plain-language names for the scorecard; the precise definition stays in
 // the tooltip for the engineers.
@@ -32,10 +31,11 @@ function metricTone(m: Metric): Tone {
 }
 
 export default function Dashboard() {
-  const { persona } = useWorkspace();
-  // The product manager's landing is the plant and commissioning view; the
+  const { persona, base } = useWorkspace();
+  // The product manager's landing is the plant and commissioning page itself,
+  // so the address, the side menu and the breadcrumb all name it; the
   // reliability dashboard stays one link away.
-  if (persona.role === "product") return <Commissioning />;
+  if (persona.role === "product") return <Navigate to={`${base}/commissioning`} replace />;
   return <ReliabilityDashboard />;
 }
 

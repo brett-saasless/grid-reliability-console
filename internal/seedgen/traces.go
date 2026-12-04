@@ -108,3 +108,36 @@ func gamedayLateSetpoint(id string, seed uint64) *model.Trace {
 	}
 	return tr
 }
+
+// ladderDrill: a HIL lab drill of the curtailment ladder. The emulated
+// battery starts near its backup reserve, so when the DR signal arrives at
+// 60 s it carries the building while the EMS sheds cooling over a minute and
+// then caps flexible servers; grid import holds just under the 0 MW limit and
+// firm IT load (35 MW) stays served. Sampled every 500 ms for 20 minutes.
+func ladderDrill(id string, seed uint64) *model.Trace {
+	r := rand.New(rand.NewPCG(seed, 22))
+	tr := model.NewTrace(id, map[string]string{"dr_active": "bool", "grid_import_mw": "MW", "bess_power_mw": "MW", "cooling_shed_mw": "MW",
+		"server_cap_mw": "MW", "it_load_served_mw": "MW", "firm_it_load_mw": "MW", "soc_percent": "%"})
+	const it, mech, firm, drAt = 49.8, 20.1, 35.0, 60_000
+	soc := 53.0
+	for t := int64(0); t <= 1_200_000; t += 500 {
+		dr, cool, caps, bess := 0.0, 0.0, 0.0, 0.0
+		if t >= drAt {
+			dr = 1
+			s := float64(t-drAt) / 1000
+			cool = math.Min(5, 5*s/60)
+			if s > 60 {
+				caps = math.Min(8.2, 8.2*(s-60)/10)
+			}
+		}
+		load := it + mech - cool - caps + noise(r, 0.2)
+		if dr == 1 {
+			// the PCS ramps toward load plus the 1 MW margin at 12 MW/s
+			bess = math.Min(load+1, 12*float64(t-drAt)/1000)
+		}
+		soc -= bess * 0.5 / 3600 / 300 * 100
+		tr.Append(t, map[string]float64{"dr_active": dr, "grid_import_mw": r3(load - bess), "bess_power_mw": r3(bess), "cooling_shed_mw": r3(cool),
+			"server_cap_mw": r3(caps), "it_load_served_mw": r3(it - caps), "firm_it_load_mw": firm, "soc_percent": r3(soc)})
+	}
+	return tr
+}

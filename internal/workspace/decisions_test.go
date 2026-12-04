@@ -414,3 +414,17 @@ func TestOldExportGetsNewParamDefaults(t *testing.T) {
 		t.Fatalf("run after importing an old export: %v", err)
 	}
 }
+
+// The seeded curtailment ladder is promotable as the README says: its design
+// run passes every run of its sweep, and promoting it turns the ladder on.
+func TestSeededLadderPromotes(t *testing.T) {
+	e := newEnv(t, workspace.Config{Local: true})
+	w := e.ws(t)
+	if _, err := w.Promote(context.Background(), w.Persona(pSRE), "EXP-10"); err != nil {
+		t.Fatalf("promote EXP-10: %v", err)
+	}
+	st, _ := w.Snapshot()
+	if v := st.Versions[len(st.Versions)-1].Params[sim.PLadderEnabled]; v != 1 {
+		t.Fatalf("head ladder switch after promotion: %v, want 1", v)
+	}
+}

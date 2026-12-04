@@ -277,3 +277,25 @@ func TestCurtailmentLadder(t *testing.T) {
 		t.Fatalf("caps ignored but %g MW capped", c)
 	}
 }
+
+// The ladder's reach: with every rung shed, a 100 minute event holds and a
+// 115 minute one outlasts the battery's energy above its reserve.
+func TestCurtailmentLadderReach(t *testing.T) {
+	p := testParams()
+	p[PLadderEnabled] = 1
+	for _, c := range []struct {
+		minutes int64
+		want    string
+	}{{100, assert.Pass}, {115, assert.Fail}} {
+		sc := longEvent()
+		sc.DRDurationMs = c.minutes * 60_000
+		sc.HorizonMs = sc.DRStartMs + 60_000 + 14_400_000 + 60_000
+		tr, err := Run(t.Context(), testBus, "ws.t.run.reach", p, sc, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := eval(t, wholeEvent, tr, p); v != c.want {
+			t.Fatalf("%d min event with the ladder: %s, want %s", c.minutes, v, c.want)
+		}
+	}
+}
