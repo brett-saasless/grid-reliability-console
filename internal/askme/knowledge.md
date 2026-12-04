@@ -1170,6 +1170,7 @@ Every source file, with its first comment line where it has one.
 - web/src/components/Num.tsx: Num renders a number with its unit and, when given, a source tooltip.
 - web/src/components/PublicNote.tsx: PublicNote sits under every free-text field: a workspace link is public,
 - web/src/components/Refusal.tsx: toRefusal turns anything a write can reject with into a refusal to show.
+- web/src/components/StartWorkspace.tsx: The reset statement a visitor must acknowledge on a server that keeps no
 - web/src/components/Status.tsx: Severity tones for chips and attention rows: crit = act now, warn = needs
 - web/src/components/TraceUpload.tsx: TraceUpload imports a recorded trace: a GameDay recording, or with
 - web/src/components/format.ts: fmtDuration renders milliseconds the way people say them: 150 ms, 90 s,

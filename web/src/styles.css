@@ -1023,3 +1023,20 @@ ul.reasons {
 .what.normal-weight {
   font-weight: 500;
 }
+
+/* Reset acknowledgement on an ephemeral demo server (StartWorkspace). */
+.start-workspace .ack {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: 62ch;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.start-workspace .ack input {
+  margin-top: 3px;
+  flex: none;
+}

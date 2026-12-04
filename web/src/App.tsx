@@ -11,6 +11,7 @@ import {
 } from "react-router-dom";
 import { call } from "./api";
 import { ActionButton } from "./components/Actions";
+import { StartWorkspace } from "./components/StartWorkspace";
 import { RefusalBox } from "./components/Refusal";
 import { useAction } from "./hooks/useAction";
 import {
@@ -132,10 +133,8 @@ function Landing() {
         </p>
         <p className="small">
           On the hosted site, anyone with your workspace link can open it, so type only made-up data.
-          {retention?.ephemeral
-            ? " This demo server keeps no disk, so every workspace is wiped when it restarts or sleeps, often after about 15 quiet minutes. Export from Settings to keep your work."
-            : `${retention ? ` Idle workspaces are deleted after ${retention.idleDays} days.` : ""} Export is one click in Settings, and a keep pin exempts a workspace.`}{" "}
-          You can delete yours at any time.
+          {!retention?.ephemeral &&
+            `${retention ? ` Idle workspaces are deleted after ${retention.idleDays} days.` : ""} Export is one click in Settings, and a keep pin exempts a workspace. You can delete yours at any time.`}
         </p>
         <div className="avatar-row" aria-label="Personas you can act as">
           {(Object.entries(avatars) as [Role, string][]).map(([role, src]) => (
@@ -145,9 +144,7 @@ function Landing() {
             </figure>
           ))}
         </div>
-        <button className="primary" disabled={action.busy} onClick={start}>
-          {action.busy ? "Seeding workspace…" : "Start my workspace"}
-        </button>
+        <StartWorkspace ephemeral={retention?.ephemeral ?? false} busy={action.busy} onStart={start} />
         <RefusalBox r={action.refusal} />
       </div>
     </>
