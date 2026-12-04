@@ -1,4 +1,5 @@
 import type { Refusal } from "./types";
+import { notifyIfWorkspaceGone } from "./workspaceGone";
 
 interface ErrorBody {
   refusal?: Refusal;
@@ -58,6 +59,7 @@ export async function request(
     } catch {
       errBody = { error: `HTTP ${res.status}` };
     }
+    notifyIfWorkspaceGone(errBody.refusal);
     throw new ApiError(res.status, errBody);
   }
   return res;

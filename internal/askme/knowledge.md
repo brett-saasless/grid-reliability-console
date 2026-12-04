@@ -1173,6 +1173,7 @@ Every source file, with its first comment line where it has one.
 - web/src/components/StartWorkspace.tsx: The reset statement a visitor must acknowledge on a server that keeps no
 - web/src/components/Status.tsx: Severity tones for chips and attention rows: crit = act now, warn = needs
 - web/src/components/TraceUpload.tsx: TraceUpload imports a recorded trace: a GameDay recording, or with
+- web/src/components/WorkspaceGone.tsx: WorkspaceGoneNotice appears under the header once any request finds the
 - web/src/components/format.ts: fmtDuration renders milliseconds the way people say them: 150 ms, 90 s,
 - web/src/hooks/useAction.ts: useAction runs a write and captures its refusal for in-place display.
 - web/src/hooks/useAttention.ts: One attention item: what needs doing, as data; AttentionItem renders it.
@@ -1201,4 +1202,5 @@ Every source file, with its first comment line where it has one.
 - web/src/store.tsx: asOf is the plan's "today": the scenario date when the workspace has one.
 - web/src/types.ts: Types mirror internal/model (Go). Field names carry units.
 - web/src/vite-env.d.ts: / <reference types="vite/client" />
+- web/src/workspaceGone.ts: A workspace can disappear while its page is open: a demo server that
 </document>

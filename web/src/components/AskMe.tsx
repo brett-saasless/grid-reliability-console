@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage, request } from "../api";
+import { isWorkspaceGone } from "../workspaceGone";
 
 // AskMe: a side panel that answers questions about this app and its code.
 // The conversation lives only in this panel; the server keeps none of it.
@@ -153,7 +154,11 @@ export function AskMe({ ws }: { ws: string }) {
         );
       }
     } catch (e) {
-      setErr(errorMessage(e));
+      setErr(
+        isWorkspaceGone(e)
+          ? "This workspace is gone from the server, so AskMe can't answer here. Use Start a new workspace in the notice at the top of the page."
+          : errorMessage(e),
+      );
       setStatus("");
       setTurns(history.slice(0, -1)); // drop the unanswered question so the next one still alternates
       setDraft(question);

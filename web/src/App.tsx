@@ -10,6 +10,8 @@ import {
   useParams,
 } from "react-router-dom";
 import { call } from "./api";
+import { WORKSPACE_COOKIE } from "./workspaceGone";
+import { WorkspaceGoneNotice } from "./components/WorkspaceGone";
 import { crumbsFor, navGroups } from "./routes";
 import { Crumbs } from "./components/Links";
 import { ActionButton } from "./components/Actions";
@@ -65,7 +67,6 @@ export const avatars: Record<Role, string> = {
 
 type Theme = "light" | "dark";
 const THEME_KEY = "gridrc.theme";
-const WORKSPACE_COOKIE = "gridrc_ws";
 
 function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
@@ -312,6 +313,7 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
         <PersonaPicker />
       </header>
       <ExpiryNotice />
+      <WorkspaceGoneNotice ephemeral={meta.ephemeral} />
       <div className="layout">
         <nav className="rail" aria-label="Sections">
           <NavLink className="top" to={base} end>

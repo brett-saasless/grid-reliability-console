@@ -1099,3 +1099,17 @@ ul.reasons {
   margin-top: 3px;
   flex: none;
 }
+
+/* Shown once a request finds the workspace gone (WorkspaceGoneNotice). */
+.notice.gone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border-bottom: 1px solid var(--warn-bar);
+}
+.notice.gone span {
+  flex: 1 1 40ch;
+}
