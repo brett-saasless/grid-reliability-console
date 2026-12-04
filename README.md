@@ -10,7 +10,7 @@ control structure → unsafe control action → loss scenario → human-confirme
 
 ## Run it
 
-**Try it in your browser, free:** [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/brett-saasless/grid-reliability-console?quickstart=1). GitHub builds the app on your own Codespaces allowance (a GitHub login, about three minutes the first time) and opens it in a new tab. AskMe is off there because it needs the owner's API key.
+**Try it in your browser, free:** [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/brett-saasless/grid-reliability-console?quickstart=1). GitHub builds the app on your own Codespaces allowance (a GitHub login, about 10 minutes the first time) and opens it in a new tab. AskMe is off there because it needs the owner's API key.
 
 | How | Command | Then open |
 |---|---|---|
