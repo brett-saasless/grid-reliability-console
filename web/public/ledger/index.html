@@ -128,7 +128,7 @@ footer{font-size:13px;color:var(--ink3)}
 <body>
 
 <nav class="toc" aria-label="Sections"><ol>
-<li><a href="#top">Summary</a></li><li><a href="#numbers">Numbers</a></li><li><a href="#screens">Screens</a></li><li><a href="#run">The Agent-C run</a></li><li><a href="#quality">Quality</a></li><li><a href="#tokens">Agents &amp; tokens</a></li><li><a href="#discipline">By discipline</a></li><li><a href="#turnaround">Owner reports</a></li><li><a href="#hosting">Going live</a></li><li><a href="#governance">Governance</a></li><li><a href="#shipped">What shipped</a></li><li><a href="#gaps">Risks &amp; gaps</a></li><li><a href="#method">Method</a></li><li><a href="#glossary">Glossary</a></li>
+<li><a href="#top">Summary</a></li><li><a href="#update-ladder">4 Dec update</a></li><li><a href="#numbers">Numbers</a></li><li><a href="#screens">Screens</a></li><li><a href="#run">The Agent-C run</a></li><li><a href="#quality">Quality</a></li><li><a href="#tokens">Agents &amp; tokens</a></li><li><a href="#discipline">By discipline</a></li><li><a href="#turnaround">Owner reports</a></li><li><a href="#hosting">Going live</a></li><li><a href="#governance">Governance</a></li><li><a href="#shipped">What shipped</a></li><li><a href="#gaps">Risks &amp; gaps</a></li><li><a href="#method">Method</a></li><li><a href="#glossary">Glossary</a></li>
 </ol></nav>
 
 <section class="band" id="top"><div class="in">
@@ -180,6 +180,38 @@ footer{font-size:13px;color:var(--ink3)}
     <div class="cell warn"><h3>Not yet proven</h3><p>This is one small project, one owner who also maintains Agent-C, and no team. Agent-C's verify step ended "fail" because the smoke step had no start command and two scanners weren't installed; the owner accepted that risk. The estimator was on a cold start. <a href="#gaps">See risks and gaps</a>.</p></div>
     <div class="cell"><h3>Tracking</h3><p>Commits, tests and timings come from git and the tools. Tokens come from Claude Code session logs, de-duplicated by message. Agent-C's run spend reconciles to the transcripts with a delta of $0. <a href="#method">See method</a>.</p></div>
     <div class="cell"><h3>Owner time</h3><p>Not measured. One person did all the approvals, reviews, decisions and testing. Hours: <span class="todo">to be added</span></p></div>
+  </div>
+</div></section>
+
+<section class="band" id="update-ladder" style="border-bottom:1px solid var(--rule)"><div class="in">
+  <h2>Update, 4 Dec: firm and flexible power, and a curtailment ladder</h2>
+  <p class="lede">Built after the snapshot above. The twin now splits each building's IT load into firm and flexible, and runs a curtailment ladder in a demand-response event: the battery first, then a warmer chilled-water supply temperature, then power caps on flexible servers. Firm IT load is never capped. The owner approved the change after a side session compared the console with how grid-interactive data centers sell firm and flexible power.</p>
+  <div class="grid4">
+    <div class="tile"><b>$8.17</b><span>Spend at list API price</span><i>The owner's main session, 12:51 to 1:21 PM PST</i></div>
+    <div class="tile"><b>30 <small>min</small></b><span>From approval to live</span><i>Revision 00016 serving at 1:21 PM PST</i></div>
+    <div class="tile"><b>1</b><span>Commit</span><i>18 files, +349 / &minus;14 lines, plus the regenerated seed and AskMe pack</i></div>
+    <div class="tile"><b>2</b><span>Bugs found by the tests</span><i>Both fixed in the same commit; see below</i></div>
+  </div>
+  <div class="two">
+    <div class="scroll"><table>
+      <thead><tr><th>Experiment</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>EXP-10, battery alone<small>90-minute event at 70 MW, 50% backup reserve</small></td><td><span class="miss">fails</span> 76 min in: the battery reaches its reserve and grid import returns</td></tr>
+        <tr><td>EXP-10, with the ladder<small>about 5 MW of cooling shed, then 8 MW of the 15 MW flexible load capped</small></td><td><span class="hit">holds</span> the whole 90 minutes</td></tr>
+        <tr><td>EXP-10 sweep<small>12 runs, events of 1 to 2.5 h</small></td><td>Holds up to about 106 min (passed up to 105, failed from 115)</td></tr>
+        <tr><td>EXP-11, tenant ignores the caps<small>fault F-18 on the tenant's scheduler</small></td><td><span class="miss">fails</span> 83 min in: cooling alone can't close the gap</td></tr>
+        <tr><td>AS-10, firm IT load served</td><td><span class="hit">pass</span> in every run, ladder on or off</td></tr>
+      </tbody>
+    </table></div>
+    <div class="panel">
+      <h3>What the tests caught</h3>
+      <ul class="list">
+        <li><strong>Violation times were wrong.</strong> The engine reported the end of a response's start window as the violation, so the SoC breach on EXP-7 showed at 1 minute instead of 77. It now reports where the response actually broke.</li>
+        <li><strong>Older saves would have broken.</strong> Workspaces and export files saved before the new parameters failed every run. Missing parameters now take their spec defaults on load and import, and a test fails if that fix is removed.</li>
+        <li><strong>Checked at the commit.</strong> Go tests under the race detector, 35 Vitest tests, and 14 of 14 Playwright tests with axe WCAG 2.2 AA in light and dark.</li>
+        <li><strong>Not in the totals above.</strong> The headline figures still stop at 11:30 PST on 4 Dec. A separate product-manager app being built in another session isn't counted here either.</li>
+      </ul>
+    </div>
   </div>
 </div></section>
 
