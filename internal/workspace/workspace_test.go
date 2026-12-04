@@ -153,8 +153,10 @@ func TestSeedScorecardHasIntendedGaps(t *testing.T) {
 		t.Fatalf("authn budget should be nearly spent, got %v", v)
 	}
 	st, _ := w.Snapshot()
-	if st.Head().ValidationStatus != model.ValUnvalidated || len(st.Versions) != 3 {
-		t.Fatalf("seed head should be v3, unvalidated")
+	// The seed model reproduces its commissioning recordings, so simulation
+	// insights promote on the twin alone (EXP-10's ladder among them).
+	if st.Head().ValidationStatus == model.ValUnvalidated || len(st.Versions) != 2 {
+		t.Fatalf("seed head should be v2 and validated, got v%d %s", st.Head().Version, st.Head().ValidationStatus)
 	}
 }
 
@@ -170,8 +172,8 @@ func TestEditThenRecomputeThenReanalyse(t *testing.T) {
 	if el, budget := time.Since(start), budgetScale*2*time.Second; el > budget {
 		t.Fatalf("edit + recompute took %v, budget is %v", el, budget)
 	}
-	if out.Version != 4 || len(out.Changes) == 0 {
-		t.Fatalf("expected v4 with changes, got %+v", out)
+	if out.Version != 3 || len(out.Changes) == 0 {
+		t.Fatalf("expected v3 (the seed head is v2) with changes, got %+v", out)
 	}
 	st, d := w.Snapshot()
 	if st.Head().TwinValidated {
@@ -269,9 +271,24 @@ func TestHardRulesAndTierRoles(t *testing.T) {
 }
 
 func TestPromotionGate(t *testing.T) {
-	w := newEnv(t, workspace.Config{Local: true}).ws(t)
+	env := newEnv(t, workspace.Config{Local: true})
+	w := env.ws(t)
 	ctx := context.Background()
-	sre, cee := w.Persona(pSRE), w.Persona(pControlsEE)
+	sre, cee, infra := w.Persona(pSRE), w.Persona(pControlsEE), w.Persona("P-2")
+	// A direct edit leaves the twin unvalidated (it no longer reproduces the
+	// full-load recording), so a simulation insight now needs trace evidence.
+	if _, err := w.SetParam(ctx, infra, sim.PRampMWPerS, 12); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := w.Snapshot(); st.Head().ValidationStatus != model.ValUnvalidated {
+		t.Fatalf("a direct ramp edit should leave the head unvalidated, got %s", st.Head().ValidationStatus)
+	}
+	for _, patched := range []bool{false, true} {
+		if _, err := w.RunExperiment(ctx, sre, "EXP-2", patched); err != nil {
+			t.Fatal(err)
+		}
+		env.q.Wait()
+	}
 	_, err := w.Promote(ctx, sre, "EXP-2")
 	wantRule(t, err, refusal.PromoteFidelityGate)
 	if _, err := w.Patch(ctx, sre, "experiment", "EXP-2", map[string]any{"confirmingRecordId": "GD-1"}); err != nil {
@@ -409,7 +426,7 @@ func TestIsolationPersistenceResetAndImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	sa, _ = a2.Snapshot()
-	if sa.Hazards[0].Title == "Edited in A" || len(sa.Versions) != 3 {
+	if sa.Hazards[0].Title == "Edited in A" || len(sa.Versions) != 2 {
 		t.Fatal("reset did not restore the seed")
 	}
 }

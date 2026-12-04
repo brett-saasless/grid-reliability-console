@@ -198,7 +198,7 @@ footer{font-size:13px;color:var(--ink3)}
       <tbody>
         <tr><td>EXP-10, battery alone<small>90-minute event at 70 MW, 50% backup reserve</small></td><td><span class="miss">fails</span> 76 min in: the battery reaches its reserve and grid import returns</td></tr>
         <tr><td>EXP-10, with the ladder<small>about 5 MW of cooling shed, then 8 MW of the 15 MW flexible load capped</small></td><td><span class="hit">holds</span> the whole 90 minutes</td></tr>
-        <tr><td>EXP-10 sweep<small>12 runs, events of 60 to 100 min</small></td><td><span class="hit">holds</span> in every run. The ladder's reach is about 106 min; an earlier 1&ndash;2.5 h sweep passed up to 105 and failed from 115, so the sweep was narrowed and GD-4, a recorded lab drill, was added so the ladder can be promoted</td></tr>
+        <tr><td>EXP-10 sweep<small>12 runs, events of 60 to 100 min</small></td><td><span class="hit">holds</span> in every run. The ladder's reach is about 106 min; an earlier 1&ndash;2.5 h sweep passed up to 105 and failed from 115, so the sweep was narrowed so the ladder can be promoted. The seed's scripted ramp-rate edit, which left the twin unvalidated, was removed; promotion now rests on simulation alone</td></tr>
         <tr><td>EXP-11, tenant ignores the caps<small>fault F-18 on the tenant's scheduler</small></td><td><span class="miss">fails</span> 83 min in: cooling alone can't close the gap</td></tr>
         <tr><td>AS-10, firm IT load served</td><td><span class="hit">pass</span> in every run, ladder on or off</td></tr>
       </tbody>

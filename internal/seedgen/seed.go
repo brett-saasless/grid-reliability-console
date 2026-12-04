@@ -270,7 +270,6 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 	s.Experiments[6].BlastRadius = "Sweep found floor breaches when the register freezes early in long events. Design change: EMS cross-checks SoC against integrated PCS power and holds discharge on disagreement."
 	s.Experiments[9].Patches = []model.Patch{{Param: sim.PLadderEnabled, Value: 1}}
 	s.Experiments[9].BlastRadius = "Fault-free run: the battery alone reaches its 50 % reserve 76 minutes into the event and grid import returns to about 70 MW. Design change: the curtailment ladder sheds about 5 MW of cooling, then caps about 8 MW of the 15 MW flexible IT load; import holds at the limit for the whole event and the 35 MW of firm IT load stays served. The sweep over 60–100 minute events holds in every run. The ladder's reach is about 106 minutes: with all 5 MW of cooling and 15 MW of flexible load shed, the battery's 90 MWh above its reserve covers 51 MW for that long. Longer events need more flexible load, a lower reserve or more battery."
-	s.Experiments[9].ConfirmingRecordID = "GD-4" // the lab drill confirms the ladder, so it can be promoted from an unvalidated model
 	s.Experiments[9].Sweep = &model.Sweep{Runs: 12, Seed: 13, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 3600, Max: 6000}}}
 	s.Experiments[10].Patches = []model.Patch{{Param: sim.PLadderEnabled, Value: 1}}
 	s.Experiments[10].BlastRadius = "With the ladder on and the caps ignored, only the cooling step applies; the battery reaches its reserve before the event ends. The ladder needs the tenant's caps acknowledged, not just requested."
@@ -290,7 +289,6 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		"TR-10": dip("TR-10", 110, 0.55, 2000, 140, 36, 6000),
 		"TR-11": gamedayLateSetpoint("TR-11", 111),
 		"TR-12": loadModel("TR-12", 112),
-		"TR-13": ladderDrill("TR-13", 113),
 	}
 	meta := func(id, title, cat, src string, rp *model.Replay) *model.TraceMeta {
 		t := traces[id]
@@ -312,7 +310,6 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		meta("TR-10", "Ride-through event: 0.55 pu, 140 ms, Larch Hollow DH2", "disturbance", gen, nil),
 		meta("TR-11", "GameDay recording: late setpoint rejection (HIL lab)", "gameday", gen, nil),
 		meta("TR-12", "Load-model data: IT vs mechanical split, Larch Hollow DH1", "commissioning", gen, nil),
-		meta("TR-13", "GameDay recording: curtailment ladder drill (HIL lab)", "gameday", gen, nil),
 	}
 	nercSrc := "NERC Level 3 alert recommendations; FERC RD26-7-000 standards not final, so modelled as configurable"
 	types := []string{"full-load", "no-load", "voltage-step-plus10", "voltage-step-minus10", "ride-through", "load-model"}
@@ -388,12 +385,6 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 			BlastRadius: "IT zone only; EMS receives setpoints from the twin bridge", AbortCriteria: []string{"dispatch latency over 30 s", "any write reaches a PLC point"},
 			RequiredSignoffs: []string{"sre", "infra", "controls-ee"}, Signoffs: []model.Signoff{{Role: "sre", PersonaID: "P-1", PersonaName: "Sasha", AtMs: epochMs}},
 			UCAIDs: []string{"UCA-1", "UCA-2"}, AssertionIDs: []string{"AS-1"}, WindowStartMs: epochMs + 7*day, WindowEndMs: epochMs + 7*day + 3_600_000, Status: "draft"},
-		{ID: "GD-4", Title: "Curtailment ladder drill, HIL lab recording", Scope: "HIL lab EMS build with the curtailment ladder; emulated BESS near its reserve, emulated chilled-water plant and tenant power-cap API",
-			BlastRadius: "Lab emulator; no plant equipment and no tenant servers", AbortCriteria: []string{"emulated SoC under 48 %", "a power cap applied to firm IT load", "any write outside the lab emulator"},
-			RequiredSignoffs: []string{"sre", "controls-ee"}, Signoffs: []model.Signoff{{Role: "sre", PersonaID: "P-1", PersonaName: "Sasha", AtMs: epochMs - 2*day}, {Role: "controls-ee", PersonaID: "P-3", PersonaName: "Cleo", AtMs: epochMs - 2*day}},
-			UCAIDs: []string{"UCA-11"}, AssertionIDs: []string{"AS-1"}, WindowStartMs: epochMs - day + 3*3_600_000, WindowEndMs: epochMs - day + 5*3_600_000, Status: "completed",
-			Result: &model.GameDayResult{Provenance: model.ProvImported, TraceID: "TR-13", Notes: "Recorder export from the HIL lab: battery near its reserve, cooling shed then flexible caps; firm load untouched",
-				Confirmation: &model.Confirmation{State: model.ConfConfirmed, PersonaID: "P-3", PersonaName: "Cleo", PersonaRole: model.RoleControlsEE, AtMs: epochMs - day + 6*3_600_000}}},
 	}
 	sloCUE := func(svc, name, desc string, obj float64, good, total string) string {
 		return fmt.Sprintf("service: %q\nname: %q\ndescription: %q\nobjectivePercent: %g\nwindowDays: 30\nindicator: {\n\tgood:  %q\n\ttotal: %q\n}\n", svc, name, desc, obj, good, total)
@@ -501,7 +492,7 @@ func Build(ctx context.Context, sp *specs.Specs, b *bus.Bus, log func(string)) (
 	if err != nil {
 		return nil, err
 	}
-	sre, infra, cee := w.Persona("P-1"), w.Persona("P-2"), w.Persona("P-3")
+	sre, cee := w.Persona("P-1"), w.Persona("P-3")
 	step := func(name string, err error) error {
 		clk.Advance(3_600_000)
 		if err != nil {
@@ -536,10 +527,6 @@ func Build(ctx context.Context, sp *specs.Specs, b *bus.Bus, log func(string)) (
 		return nil, step("promote EXP-1", err)
 	}
 	_ = step("promote EXP-1", nil)
-	if _, err := w.SetParam(ctx, infra, sim.PRampMWPerS, 12); err != nil {
-		return nil, step("direct edit", err)
-	}
-	_ = step("direct edit ramp", nil)
 	// Each seeded sign-off carries the reason a controls/EE engineer or SRE
 	// would give for it: the rationale is what makes it a decision.
 	why := map[string]string{

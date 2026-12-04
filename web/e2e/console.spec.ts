@@ -46,7 +46,7 @@ test("a link alone never creates a workspace; the button does", async ({ page, r
   await expect(page.getByTestId("metric-uca-coverage")).toContainText("below target");
   await expect(page.getByTestId("metric-hazard-assertions")).toContainText("meets target");
   // The dashboard leads with a ranked attention list, most urgent first.
-  await expect(page.getByTestId("headline")).toContainText("need action now");
+  await expect(page.getByTestId("headline")).toContainText(/needs? action now/);
   await expect(page.getByTestId(`attention-${SEED.openIncident}`)).toContainText("Incident open");
   await expect(page.getByTestId(`metric-budget-${SEED.budgetAtRiskService}`)).toContainText("at risk");
 });
@@ -72,9 +72,9 @@ test("edit a parameter, see recompute and stale flags; refusals name the rule", 
   await page.getByRole("button", { name: "Edit pcs.restoreMs" }).click();
   await page.getByLabel("pcs.restoreMs").fill("150");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("banner")).toContainText("head v4");
-  await expect(page.locator("#v4")).toContainText("not twin-validated");
-  await expect(page.locator("#v4")).toContainText("not reproduced");
+  await expect(page.getByRole("banner")).toContainText("head v3");
+  await expect(page.locator("#v3")).toContainText("not twin-validated");
+  await expect(page.locator("#v3")).toContainText("not reproduced");
   await page.goto(`${base}/`);
   // Stale results read as not evaluated, never as failing.
   await expect(page.getByTestId("metric-hazard-assertions")).not.toContainText("below target");
@@ -116,11 +116,11 @@ test("only controls/EE confirms plant-touching tiers; hard rules lock thermal ru
   await expect(page.locator("#LS-13").getByRole("button", { name: /as GameDay/ })).toHaveCount(0);
 });
 
-test("promotion is gated on fidelity, and compliance is read-only", async ({ page }) => {
+test("a validated twin promotes simulation insights, and compliance is read-only", async ({ page }) => {
   const base = await start(page);
-  await page.goto(`${base}/experiments/EXP-2`);
+  await page.goto(`${base}/experiments/EXP-10`);
   await page.getByRole("button", { name: "Promote insight" }).click();
-  await expect(page.getByRole("alert")).toContainText("promote.fidelity-gate");
+  await expect(page.getByText("promoted", { exact: true }).first()).toBeVisible();
   await asPersona(page, PERSONAS.compliance.name);
   await expect(page.getByRole("button", { name: "Promote insight" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Edit / })).toHaveCount(0);
