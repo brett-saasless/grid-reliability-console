@@ -88,6 +88,7 @@ export function GameDayDetail() {
   return (
     <>
       <Crumbs
+        label="Chain"
         items={[
           ...(g.ucaIds[0] ? [{ label: g.ucaIds[0], to: `${base}/ucas/${g.ucaIds[0]}` }] : []),
           { label: "GameDays", to: `${base}/gamedays` },

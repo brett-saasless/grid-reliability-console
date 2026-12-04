@@ -262,6 +262,7 @@ export function UCADetail() {
   return (
     <>
       <Crumbs
+        label="Chain"
         items={[
           { label: "Control structure", to: `${base}/control-structure#${u.controlActionId}` },
           { label: u.controlActionId, to: `${base}/control-structure#${u.controlActionId}` },

@@ -23,9 +23,13 @@ export function Ids({ ids }: { ids: string[] | null | undefined }) {
   );
 }
 
-export function Crumbs({ items }: { items: { label: string; to?: string }[] }) {
+// Crumbs renders a trail of links. The app-wide one (no label) is the
+// page's breadcrumb; a labelled one, such as a detail page's hazard chain,
+// names itself so a page never has two navs called "Breadcrumb".
+export function Crumbs({ items, label }: { items: { label: string; to?: string }[]; label?: string }) {
   return (
-    <nav className="crumbs" aria-label="Breadcrumb">
+    <nav className="crumbs" aria-label={label ?? "Breadcrumb"}>
+      {label && <span className="crumbs-label">{label}: </span>}
       {items.map((it, i) => (
         <span key={i}>
           {i > 0 && " / "}

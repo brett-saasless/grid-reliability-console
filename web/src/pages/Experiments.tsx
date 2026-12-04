@@ -374,6 +374,7 @@ export function ExperimentDetail() {
   return (
     <>
       <Crumbs
+        label="Chain"
         items={[
           ...(firstUCA ? [{ label: firstUCA, to: `${base}/ucas/${firstUCA}` }] : []),
           { label: "Experiments", to: `${base}/experiments` },

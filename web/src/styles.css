@@ -195,6 +195,24 @@ main {
   margin-bottom: 8px;
   color: var(--muted);
 }
+.crumbs-label {
+  font-weight: 600;
+}
+/* The app-wide breadcrumb pins under the sticky header (its height is
+   published as --topbar-h) and spans main's padding so content slides
+   under it cleanly. */
+.crumbbar {
+  position: sticky;
+  top: var(--topbar-h, 45px);
+  z-index: 4;
+  margin: -16px -24px 12px;
+  padding: 8px 24px 6px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-soft);
+}
+.crumbbar .crumbs {
+  margin: 0;
+}
 .crumbs a {
   font-family: var(--mono);
 }

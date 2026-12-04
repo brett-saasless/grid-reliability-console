@@ -10,6 +10,8 @@ import {
   useParams,
 } from "react-router-dom";
 import { call } from "./api";
+import { crumbsFor, navGroups } from "./routes";
+import { Crumbs } from "./components/Links";
 import { ActionButton } from "./components/Actions";
 import { StartWorkspace } from "./components/StartWorkspace";
 import { RefusalBox } from "./components/Refusal";
@@ -151,50 +153,6 @@ function Landing() {
   );
 }
 
-interface NavGroup {
-  heading: string;
-  items: { path: string; label: string }[];
-}
-
-const navGroups: NavGroup[] = [
-  {
-    heading: "Hazard model",
-    items: [
-      { path: "control-structure", label: "Control structure" },
-      { path: "ucas", label: "UCAs" },
-      { path: "traceability", label: "Traceability" },
-      { path: "assertions", label: "Assertions" },
-    ],
-  },
-  {
-    heading: "Experiments",
-    items: [
-      { path: "experiments", label: "Experiments" },
-      { path: "faults", label: "Fault library" },
-      { path: "gamedays", label: "GameDays" },
-      { path: "design-of-record", label: "Design of record" },
-    ],
-  },
-  {
-    heading: "Evidence",
-    items: [
-      { path: "commissioning", label: "Plant & commissioning" },
-      { path: "evidence", label: "Evidence ledger" },
-      { path: "slos", label: "SLOs" },
-      { path: "incidents", label: "Incidents" },
-      { path: "deploy-safety", label: "Deploy safety" },
-    ],
-  },
-  {
-    heading: "Workspace",
-    items: [
-      { path: "audit", label: "Audit trail" },
-      { path: "settings", label: "Settings" },
-      { path: "method", label: "Method and sources" },
-    ],
-  },
-];
-
 // PersonaPicker is a disclosure: a button that shows or hides a list of persona buttons.
 // Escape closes it from anywhere on the page.
 function PersonaPicker() {
@@ -290,8 +248,36 @@ function ExpiryNotice() {
   );
 }
 
+// SectionCrumbs is the app-wide breadcrumb under the header, built from the
+// route, so every page shows where it sits.
+function SectionCrumbs() {
+  const { base } = useWorkspace();
+  const { pathname, hash } = useLocation();
+  const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+  return (
+    <div className="crumbbar">
+      <Crumbs items={crumbsFor(rest, hash, base)} />
+    </div>
+  );
+}
+
+// useTopbarHeight publishes the sticky header's height as --topbar-h, so
+// the breadcrumb bar pins just below it even when the header wraps.
+function useTopbarHeight() {
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>(".topbar");
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const set = () => document.documentElement.style.setProperty("--topbar-h", `${bar.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, []);
+}
+
 function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
   const { state, base, derived, ws, meta, lastChange } = useWorkspace();
+  useTopbarHeight();
   return (
     <>
       <a className="skip" href="#main">
@@ -345,6 +331,7 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
           ))}
         </nav>
         <main id="main" tabIndex={-1}>
+          <SectionCrumbs />
           <Routes>
             <Route index element={<Dashboard />} />
             <Route path="reliability" element={<ReliabilityDashboard />} />

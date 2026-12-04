@@ -4,7 +4,7 @@ import { call } from "../api";
 import { ActionButton, AddButton } from "../components/Actions";
 import { fmtTime } from "../components/format";
 import { InlineEdit } from "../components/InlineEdit";
-import { Crumbs, Id } from "../components/Links";
+import { Id } from "../components/Links";
 import { PublicNote } from "../components/PublicNote";
 import { Chip, type Tone } from "../components/Status";
 import { useWorkspace } from "../store";
@@ -126,14 +126,13 @@ function GapChart({ inc }: { inc: Incident }) {
 
 export function IncidentDetail() {
   const { id } = useParams();
-  const { state, ws, base, can } = useWorkspace();
+  const { state, ws, can } = useWorkspace();
   const [note, setNote] = useState("");
   const inc = state.incidents.find((x) => x.id === id);
   if (!inc) return <p>No incident {id}.</p>;
   const AREA = "incidents";
   return (
     <>
-      <Crumbs items={[{ label: "Incidents", to: `${base}/incidents` }, { label: inc.id }]} />
       <h1>
         <span className="mono">{inc.id}</span>{" "}
         <InlineEdit kind="incident" id={inc.id} field="title" value={inc.title} area={AREA} />

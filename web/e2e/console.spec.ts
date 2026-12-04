@@ -61,7 +61,7 @@ test("walk one hazard from control structure to evidence in under five clicks", 
   await page.getByRole("link", { name: "GD-2" }).click(); // 3: evidence record
   await expect(page.getByText("imported, unconfirmed")).toBeVisible();
   await expect(page.getByText("Assertions on this trace")).toContainText("AS-4");
-  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "UCA-3" }).click(); // 4: back up
+  await page.getByRole("navigation", { name: "Chain" }).getByRole("link", { name: "UCA-3" }).click(); // 4: back up
   await page.getByRole("link", { name: "EXP-2" }).click(); // 5: the experiment
   await expect(page.getByText("Design-change run")).toBeVisible();
 });
