@@ -875,8 +875,24 @@ td a:not(.mono) {
     box-shadow: 0 0 8px 3px color-mix(in srgb, var(--trace) 45%, transparent);
   }
 }
+/* The sparkle twinkles longer than the glow: twelve 2.5 s cycles, 30 s in
+   all, or until AskMe is first opened (which drops .askme-pulse). */
+.askme-pulse .askme-icon {
+  animation: askme-twinkle 2.5s ease-in-out 12;
+  transform-origin: 50% 50%;
+}
+@keyframes askme-twinkle {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.2) rotate(18deg);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .askme-pulse {
+  .askme-pulse,
+  .askme-pulse .askme-icon {
     animation: none;
   }
 }

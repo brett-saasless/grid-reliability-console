@@ -69,7 +69,8 @@ async function ask(
 
 export function AskMe({ ws }: { ws: string }) {
   const [open, setOpen] = useState(false);
-  // The launch pulse runs until it ends (15 s, CSS) or AskMe is first opened.
+  // The launch animation (glow 15 s, icon 30 s, both CSS) runs until it ends
+  // or AskMe is first opened.
   const [opened, setOpened] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");

@@ -19,7 +19,7 @@ describe("AskMe button", () => {
   it("shows a decorative agent icon and keeps its accessible name", () => {
     render(<AskMe ws="w1" />);
     const button = screen.getByRole("button", { name: "AskMe" });
-    const icon = button.querySelector("svg");
+    const icon = button.querySelector("svg.askme-icon");
     expect(icon).not.toBeNull();
     expect(icon?.getAttribute("aria-hidden")).toBe("true");
   });
