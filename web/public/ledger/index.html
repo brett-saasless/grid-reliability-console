@@ -377,7 +377,7 @@ footer{font-size:13px;color:var(--ink3)}
   <ul class="list risks">
     <li><strong>One project, one owner.</strong> The owner also maintains Agent-C. Nothing here was compared with a human team, or with plain Claude Code on the same brief.</li>
     <li><strong>Verify ended "fail".</strong> The smoke step had no Go start command, and semgrep and gitleaks weren't installed. Tests, build and lint passed.</li>
-    <li><strong>Open backlog.</strong> Eight brief gaps (G1&ndash;G8) are still open from intake and haven't been re-groomed since 4 Nov.</li>
+    <li><strong>Brief gaps decided by the agent, not the owner.</strong> Agent-C's pricing step found eight places where the brief gave no number or edge case (G1&ndash;G8). The build settled all eight in code, for example a 5% reproduction tolerance and a 30-second sweep timeout. The owner hasn't reviewed those choices, and the backlog still lists them as open.</li>
     <li><strong>Trace.</strong> R41 is uncovered and 13 requirements are only partly covered.</li>
     <li><strong>Estimates.</strong> The estimator ran on a cold start, and two of its three priced stages ran over.</li>
     <li><strong>Demo limits.</strong> One instance with no disk, so workspaces reset. AskMe's token budget lives in memory and resets on restart; the real backstop is a spend limit set on the API key.</li>
