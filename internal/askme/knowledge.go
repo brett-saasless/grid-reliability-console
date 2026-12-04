@@ -43,6 +43,11 @@ func BuildKnowledge(root string) ([]byte, error) {
 		}
 		fmt.Fprintf(&b, "\n\n<document path=%q>\n%s\n</document>\n", d, strings.TrimSpace(string(src)))
 	}
+	seed, err := seedSection()
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&b, "\n\n<document path=\"seed-workspace\">\n%s</document>\n", seed)
 	b.WriteString("\n\n<document path=\"code-map\">\nEvery source file, with its first comment line where it has one.\n\n")
 	var files []string
 	for _, r := range codeRoots {

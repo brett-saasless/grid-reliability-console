@@ -8,6 +8,31 @@ The app follows one chain from hazard to evidence:
 
 control structure → unsafe control action → loss scenario → human-confirmed test tier → simulator experiment → temporal assertion result → design change → evidence
 
+**Live demo:** https://gridrc-demo-966316922435.us-west1.run.app (Google Cloud Run). It opens in seconds, with AskMe on. That server keeps no disk, so workspaces reset whenever it restarts or sleeps after about 15 quiet minutes; visitors tick an acknowledgement before starting one, and Export in Settings keeps a copy.
+
+## For evaluators
+
+Start a workspace, then follow the path for your role. Switch personas from the top bar at any time.
+
+- **Product manager.** Switch to **Pia (Product)**: she lands on **Plant & commissioning**, the product view of the plant. Each building shows readiness against its energize date (ready, on track, at risk, blocked, date passed), the reasons, which commissioning tests are owed and by whom (supplier, contractor or internal team), and what to energize next. The brief (`docs/product/01-pm-brief.md`) holds the requirements and decisions behind it.
+- **SRE / reliability engineer.** Stay as **Sasha (SRE)**. Open **UCAs → UCA-3**, follow it to its loss scenarios and confirmed tiers, run **EXP-2** and read the temporal assertion results, then change a parameter and press **Re-analyse** to see which evidence goes stale. **Deploy safety** shows rollouts gated on error budgets.
+- **Controls / electrical engineer.** Switch to **Cleo (Controls/EE)**: only this role can confirm a tier that touches BESS, PCS or PLC equipment, and thermal-runaway scenarios stay simulation-only whoever asks.
+- **Hiring manager.** Read this README's [Design choices](#design-choices-and-tradeoffs) and [How this was built](#how-this-was-built), then ask **AskMe** "who built this, and how?"
+
+## Personas and roles
+
+Every workspace starts with seven fictional personas, one per role. Names are chosen by the app and start with the role's letter, so the store never holds a real name.
+
+| Persona | Role | Can edit | Lands on |
+|---|---|---|---|
+| Sasha | SRE | everything | Dashboard |
+| Ivo | Infra | everything | Dashboard |
+| Cleo | Controls/EE | control structure, plant, safety rules; the only role that confirms tiers touching BESS, PCS or PLC | Dashboard |
+| Sefa | Service team | SLOs and assertions | Dashboard |
+| Carmen | Compliance | nothing (read-only; pulls commissioning and ride-through evidence) | Dashboard |
+| Lena | Leadership | nothing (read-only) | Dashboard |
+| Pia | Product | nothing (read-only; the data center product manager, owning the plant from customer requirements through commissioning) | Plant & commissioning |
+
 ## Run it
 
 **Try it in your browser, free:** [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/brett-saasless/grid-reliability-console?quickstart=1). GitHub builds the app on your own Codespaces allowance (a GitHub login, about 10 minutes the first time) and opens it in a new tab. AskMe is off there because it needs the owner's API key.
@@ -18,11 +43,27 @@ control structure → unsafe control action → loss scenario → human-confirme
 | GitHub Codespaces | the button above (`.devcontainer/` builds with `make build` and starts the server) | the forwarded port 8080 tab |
 | Docker | `docker build -t gridrc . && docker run -p 8080:8080 -v gridrc:/data gridrc` | http://localhost:8080 |
 | Dev | `make dev` (Go API on :8080 + Vite on :5173, proxied) | http://localhost:5173 |
+| Live demo (Cloud Run) | already running; see [Hosted on Cloud Run](#hosted-on-cloud-run-the-live-demo) | https://gridrc-demo-966316922435.us-west1.run.app |
 | Hosted (Railway) | Deploy this repo on Railway; see [Hosted on Railway](#hosted-on-railway) | the Railway URL |
 
 Requirements: Go 1.26 and Node 24.
 
 Press **Start my workspace** on the landing page. Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
+
+### Hosted on Cloud Run (the live demo)
+
+The live demo runs on Google Cloud Run's free tier, built from this repository's `Dockerfile`:
+
+```bash
+gcloud run deploy gridrc-demo --source . --region us-west1 --allow-unauthenticated --max-instances 1 --min-instances 0 --no-cpu-throttling --execution-environment gen2 --cpu 1 --memory 512Mi --set-env-vars GRIDRC_MODE=hosted,GRIDRC_DATA_DIR=/data,GRIDRC_TRUST_PROXY=1,GRIDRC_EPHEMERAL=1,GOMEMLIMIT=300MiB
+```
+
+AskMe's key is then attached from Secret Manager with `--set-secrets`, mapping the `GRIDRC_ASKME_API_KEY` variable to the latest version of the secret `gridaskme`.
+
+- **One instance, scaled to zero when idle.** The first visit after a quiet spell waits a few seconds for it to start.
+- **No disk.** Cloud Run's filesystem does not survive a restart, a deploy, or scaling to zero after about 15 quiet minutes, so every workspace is wiped then. `GRIDRC_EPHEMERAL=1` makes the app say so: the landing page asks visitors to acknowledge the reset before starting, the workspace notice and Settings repeat it, and Export keeps a copy.
+- **Workspace gone.** If a page is open when its workspace is wiped, the next request is refused with `workspace.not-found`; the app then shows a notice explaining the reset, with a **Start a new workspace** button, and AskMe says the same instead of failing silently.
+- **AskMe's key** lives in Secret Manager (`gridaskme`), readable only by the service's account; a $1 budget alert watches the project.
 
 ### Hosted on Railway
 
@@ -46,6 +87,13 @@ The **AskMe** button next to the persona opens a side panel that answers questio
 - **Privacy.** The conversation lives in the browser panel. The server stores none of it and logs no question text.
 
 It is off unless `GRIDRC_ASKME_API_KEY` is set. It needs an API key from the Anthropic Console; a Claude subscription cannot power a public site.
+
+- **What it knows.** A knowledge pack built by `make askme` (`internal/askme/knowledge.md`): this README, the brief, the design and implementation notes, the domain notes, a table of the seed workspace (every persona and what its role can edit, and every hazard, UCA, loss scenario, experiment, GameDay, requirement and evidence row by ID), and a one-line map of every source file. It cannot see a visitor's own workspace or which persona they picked; it answers from the seed and says so.
+- **On the page.** The button carries a sparkle icon; on page load it glows for 15 seconds and the icon twinkles for 30, both stopping once AskMe is opened and skipped for visitors who ask for reduced motion.
+
+### Navigation
+
+The left rail groups pages into Hazard model, Experiments, Evidence and Workspace. A breadcrumb under the header (Dashboard / section / page / item, for example `Dashboard / Hazard model / Traceability / L-2`) is built from the URL, so it is the same however you arrived, and it stays pinned while you scroll. Detail pages add a **Chain** trail: the hazard chain that leads to the item, such as UCA-3 → GD-1.
 
 ### Configuration (environment variables)
 

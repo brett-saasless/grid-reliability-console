@@ -14,6 +14,31 @@ The app follows one chain from hazard to evidence:
 
 control structure → unsafe control action → loss scenario → human-confirmed test tier → simulator experiment → temporal assertion result → design change → evidence
 
+**Live demo:** https://gridrc-demo-966316922435.us-west1.run.app (Google Cloud Run). It opens in seconds, with AskMe on. That server keeps no disk, so workspaces reset whenever it restarts or sleeps after about 15 quiet minutes; visitors tick an acknowledgement before starting one, and Export in Settings keeps a copy.
+
+## For evaluators
+
+Start a workspace, then follow the path for your role. Switch personas from the top bar at any time.
+
+- **Product manager.** Switch to **Pia (Product)**: she lands on **Plant & commissioning**, the product view of the plant. Each building shows readiness against its energize date (ready, on track, at risk, blocked, date passed), the reasons, which commissioning tests are owed and by whom (supplier, contractor or internal team), and what to energize next. The brief (`docs/product/01-pm-brief.md`) holds the requirements and decisions behind it.
+- **SRE / reliability engineer.** Stay as **Sasha (SRE)**. Open **UCAs → UCA-3**, follow it to its loss scenarios and confirmed tiers, run **EXP-2** and read the temporal assertion results, then change a parameter and press **Re-analyse** to see which evidence goes stale. **Deploy safety** shows rollouts gated on error budgets.
+- **Controls / electrical engineer.** Switch to **Cleo (Controls/EE)**: only this role can confirm a tier that touches BESS, PCS or PLC equipment, and thermal-runaway scenarios stay simulation-only whoever asks.
+- **Hiring manager.** Read this README's [Design choices](#design-choices-and-tradeoffs) and [How this was built](#how-this-was-built), then ask **AskMe** "who built this, and how?"
+
+## Personas and roles
+
+Every workspace starts with seven fictional personas, one per role. Names are chosen by the app and start with the role's letter, so the store never holds a real name.
+
+| Persona | Role | Can edit | Lands on |
+|---|---|---|---|
+| Sasha | SRE | everything | Dashboard |
+| Ivo | Infra | everything | Dashboard |
+| Cleo | Controls/EE | control structure, plant, safety rules; the only role that confirms tiers touching BESS, PCS or PLC | Dashboard |
+| Sefa | Service team | SLOs and assertions | Dashboard |
+| Carmen | Compliance | nothing (read-only; pulls commissioning and ride-through evidence) | Dashboard |
+| Lena | Leadership | nothing (read-only) | Dashboard |
+| Pia | Product | nothing (read-only; the data center product manager, owning the plant from customer requirements through commissioning) | Plant & commissioning |
+
 ## Run it
 
 **Try it in your browser, free:** [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/brett-saasless/grid-reliability-console?quickstart=1). GitHub builds the app on your own Codespaces allowance (a GitHub login, about 10 minutes the first time) and opens it in a new tab. AskMe is off there because it needs the owner's API key.
@@ -24,11 +49,27 @@ control structure → unsafe control action → loss scenario → human-confirme
 | GitHub Codespaces | the button above (`.devcontainer/` builds with `make build` and starts the server) | the forwarded port 8080 tab |
 | Docker | `docker build -t gridrc . && docker run -p 8080:8080 -v gridrc:/data gridrc` | http://localhost:8080 |
 | Dev | `make dev` (Go API on :8080 + Vite on :5173, proxied) | http://localhost:5173 |
+| Live demo (Cloud Run) | already running; see [Hosted on Cloud Run](#hosted-on-cloud-run-the-live-demo) | https://gridrc-demo-966316922435.us-west1.run.app |
 | Hosted (Railway) | Deploy this repo on Railway; see [Hosted on Railway](#hosted-on-railway) | the Railway URL |
 
 Requirements: Go 1.26 and Node 24.
 
 Press **Start my workspace** on the landing page. Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
+
+### Hosted on Cloud Run (the live demo)
+
+The live demo runs on Google Cloud Run's free tier, built from this repository's `Dockerfile`:
+
+```bash
+gcloud run deploy gridrc-demo --source . --region us-west1 --allow-unauthenticated --max-instances 1 --min-instances 0 --no-cpu-throttling --execution-environment gen2 --cpu 1 --memory 512Mi --set-env-vars GRIDRC_MODE=hosted,GRIDRC_DATA_DIR=/data,GRIDRC_TRUST_PROXY=1,GRIDRC_EPHEMERAL=1,GOMEMLIMIT=300MiB
+```
+
+AskMe's key is then attached from Secret Manager with `--set-secrets`, mapping the `GRIDRC_ASKME_API_KEY` variable to the latest version of the secret `gridaskme`.
+
+- **One instance, scaled to zero when idle.** The first visit after a quiet spell waits a few seconds for it to start.
+- **No disk.** Cloud Run's filesystem does not survive a restart, a deploy, or scaling to zero after about 15 quiet minutes, so every workspace is wiped then. `GRIDRC_EPHEMERAL=1` makes the app say so: the landing page asks visitors to acknowledge the reset before starting, the workspace notice and Settings repeat it, and Export keeps a copy.
+- **Workspace gone.** If a page is open when its workspace is wiped, the next request is refused with `workspace.not-found`; the app then shows a notice explaining the reset, with a **Start a new workspace** button, and AskMe says the same instead of failing silently.
+- **AskMe's key** lives in Secret Manager (`gridaskme`), readable only by the service's account; a $1 budget alert watches the project.
 
 ### Hosted on Railway
 
@@ -52,6 +93,13 @@ The **AskMe** button next to the persona opens a side panel that answers questio
 - **Privacy.** The conversation lives in the browser panel. The server stores none of it and logs no question text.
 
 It is off unless `GRIDRC_ASKME_API_KEY` is set. It needs an API key from the Anthropic Console; a Claude subscription cannot power a public site.
+
+- **What it knows.** A knowledge pack built by `make askme` (`internal/askme/knowledge.md`): this README, the brief, the design and implementation notes, the domain notes, a table of the seed workspace (every persona and what its role can edit, and every hazard, UCA, loss scenario, experiment, GameDay, requirement and evidence row by ID), and a one-line map of every source file. It cannot see a visitor's own workspace or which persona they picked; it answers from the seed and says so.
+- **On the page.** The button carries a sparkle icon; on page load it glows for 15 seconds and the icon twinkles for 30, both stopping once AskMe is opened and skipped for visitors who ask for reduced motion.
+
+### Navigation
+
+The left rail groups pages into Hazard model, Experiments, Evidence and Workspace. A breadcrumb under the header (Dashboard / section / page / item, for example `Dashboard / Hazard model / Traceability / L-2`) is built from the URL, so it is the same however you arrived, and it stays pinned while you scroll. Detail pages add a **Chain** trail: the hazard chain that leads to the item, such as UCA-3 → GD-1.
 
 ### Configuration (environment variables)
 
@@ -338,7 +386,7 @@ The hero is built deep; the support modules work but are lighter.
 **Personas and confirmation**
 - **R62** A named human confirms through a password-less mock sign-in.
   - The confirmer is always the signed-in persona, chosen in a persona picker with no password.
-  - Each workspace seeds fictional personas with fixed roles: SRE, infra, controls/EE, service team, compliance and leadership. A fresh link opens as the SRE.
+  - Each workspace seeds fictional personas with fixed roles: SRE, infra, controls/EE, service team, compliance, leadership and product (the data center product manager, who lands on Plant & commissioning). A fresh link opens as the SRE.
   - Only a controls/EE persona can confirm a tier that touches BESS, PCS or PLC. Anyone else gets a visible refusal naming the rule.
   - The evaluator can add personas or change roles. Every persona creation, role change and switch is written to the workspace audit trail and shown beside the confirmations it affects.
   - Persona names are fictional and chosen by the app, never typed: each name starts with the same letter as its role, such as Ernie the Engineer or Paula the Project Manager. A persona the evaluator adds gets a name by the same rule. There are no free-text persona names, so the store holds no real names. (Amended 2026-11-04 per security decision D2; replaces "names the evaluator types are flagged user-entered".)
@@ -499,7 +547,7 @@ React/TypeScript frontend (R51): a route-based shell, graph views for the contro
 
 **Start a workspace.** A first-time visitor sees the landing screen: a short explanation of the fictional seed and the hazard-to-evidence chain, and one "start my workspace" button. Nothing is created until that button is pressed, so an unfurl bot opening the link creates nothing. Pressing it seeds a workspace, opens as the SRE persona, and lands on the dashboard. States: empty (first visit, no workspace cookie), loading (seeding, under a couple of seconds), error (seed failed to load, with a retry), success (dashboard with scorecards). Edge case: a returning visitor with a workspace cookie skips straight to the dashboard; a workspace past its 30-day idle limit shows an expiry notice instead.
 
-**Switch persona.** The persona picker in the top bar lists the fixed-role personas (SRE, infra, controls/EE, service team, compliance, leadership) and any the evaluator added, each with its avatar, name and role. Picking one switches edit rights immediately: the UI hides controls that role cannot use, and the active name and role show beside the avatar. Edge cases: adding a persona, or changing its role, writes an audit entry; the app names every persona with a fictional first name that starts with its role's first letter, so no name is ever typed (D2); a persona who cannot do an action (confirming a BESS-touching tier as infra, say) never sees its control, and only an API or import attempt at that action is refused, with the rule ID and the role that would allow it.
+**Switch persona.** The persona picker in the top bar lists the fixed-role personas (SRE, infra, controls/EE, service team, compliance, leadership, product) and any the evaluator added, each with its avatar, name and role. Picking one switches edit rights immediately: the UI hides controls that role cannot use, and the active name and role show beside the avatar. Edge cases: adding a persona, or changing its role, writes an audit entry; the app names every persona with a fictional first name that starts with its role's first letter, so no name is ever typed (D2); a persona who cannot do an action (confirming a BESS-touching tier as infra, say) never sees its control, and only an API or import attempt at that action is refused, with the rule ID and the role that would allow it.
 
 **Walk a hazard to its evidence.** Opening a UCA from its table shows its hazards, losses, loss scenarios, proposed or confirmed tier, and linked experiments; opening a linked experiment shows its run and any promoted insight; opening the insight's trace shows the evidence record behind it. Breadcrumbs lead back up the chain at every step, and the full walk is five clicks or fewer from any starting hazard. States: a UCA with no linked experiment shows a visible coverage gap instead of a result; a scenario gone stale after an upstream edit shows the stale flag inline with a re-analyse action.
 
@@ -1093,6 +1141,274 @@ Testing found and I fixed real bugs:
 </document>
 
 
+<document path="seed-workspace">
+The seed workspace every visitor starts from (generated from fixtures/seed/seed.v1.json and the rights table in internal/workspace). Company, sites, utilities and people are fictional. A visitor's own workspace may have changed since: AskMe cannot see it.
+
+## Personas and roles
+
+Names are chosen by the app and start with the role's letter (internal/model/personanames.go). A fresh link opens as the SRE; the persona picker in the top bar switches. Roles that edit nothing are read-only.
+
+| Persona | Name | Role | Can edit |
+|---|---|---|---|
+| P-1 | Sasha | SRE | everything |
+| P-2 | Ivo | Infra | everything |
+| P-3 | Cleo | Controls/EE | control-structure, plant, safety-rule |
+| P-4 | Sefa | Service team | assertions, slos |
+| P-5 | Carmen | Compliance | nothing (read-only) |
+| P-6 | Lena | Leadership | nothing (read-only) |
+| P-7 | Pia | Product | nothing (read-only) |
+
+The Product role is the data center product manager: it owns the plant from customer requirements through commissioning and reads everything. Its persona (Pia in the seed) lands on Plant & commissioning: each building's readiness against its energize date, what blocks it, and who owes each commissioning test.
+
+## Sites
+
+| ID | Name | Utility | Status |
+|---|---|---|---|
+| SITE-1 | Larch Hollow campus | Ashgrove Valley Power (fictional) | commissioning |
+| SITE-2 | Corran Flats campus | Tessel River Electric Co-op (fictional) | pre-operational |
+| SITE-3 | Fenmoor HIL lab | Lab supply (fictional) | lab |
+
+## Buildings
+
+| ID | Name | Site | Status | Energize | Customer |
+|---|---|---|---|---|---|
+| B-1 | Larch Hollow DH1 | SITE-1 | commissioning | 2027-01-20 | Ostara AI (fictional tenant) |
+| B-2 | Larch Hollow DH2 | SITE-1 | commissioning | 2027-03-15 | Halden Cloud (fictional tenant) |
+| B-3 | Corran Flats DH1 | SITE-2 | pre-operational | 2027-10-01 | unassigned |
+| B-4 | HIL emulator bay | SITE-3 | lab |  |  |
+
+## Losses
+
+| ID | Loss |
+|---|---|
+| L-1 | Loss of IT load (customer outage) |
+| L-2 | Breach of a grid obligation (DR or ride-through) |
+| L-3 | Damage to the BESS, or fire |
+| L-4 | Injury to people |
+
+## Hazards
+
+| ID | Severity | Hazard | Losses |
+|---|---|---|---|
+| H-1 | critical | Grid import exceeds the DR commitment during an active DR event | L-2 |
+| H-2 | critical | BESS SoC falls below the backup reserve floor | L-1 |
+| H-3 | critical | Facility load not returned to the grid within the restore bound after a disturbance | L-2, L-1 |
+| H-4 | marginal | BESS discharges outside a dispatch window or beyond the dispatched amount | L-2, L-3 |
+| H-5 | catastrophic | Cell temperature exceeds the BMS trip point without isolation | L-3, L-4 |
+
+## Control-structure nodes
+
+| ID | Name | Type | Layer | Zone |
+|---|---|---|---|---|
+| N-UTIL | Utility DR signal (Ashgrove Valley Power, fictional) | controller | 0 | external |
+| N-EDGE | edge-ingest | controller | 1 | IT |
+| N-AUTHN | authn | controller | 1 | IT |
+| N-GW | api-gateway | controller | 1 | IT |
+| N-CICD | Deploy pipeline | controller | 1 | IT |
+| N-DISP | dispatch-gateway | controller | 2 | IT |
+| N-SVC | Owned services on EKS | process | 2 | IT |
+| N-EMS | EMS site controller | controller | 3 | OT |
+| N-BRIDGE | telemetry-bridge (Modbus poller) | controller | 3 | OT |
+| N-PCS | PCS / inverter controller | controller | 4 | OT |
+| N-BMS | BMS | controller | 4 | OT |
+| N-BESS | BESS (LFP strings) | process | 5 | OT |
+| N-POI | Building bus / point of interconnection | process | 5 | OT |
+
+## Control actions
+
+| ID | Action | From | To |
+|---|---|---|---|
+| CA-1 | DR event signal | N-UTIL | N-EDGE |
+| CA-2 | DR curtailment setpoint | N-DISP | N-EMS |
+| CA-3 | Discharge power command | N-EMS | N-PCS |
+| CA-4 | Grid-forming ride-through | N-PCS | N-POI |
+| CA-5 | String isolation | N-BMS | N-BESS |
+| CA-6 | Rollout | N-CICD | N-SVC |
+| CA-7 | Forward DR event | N-EDGE | N-DISP |
+
+## Feedback paths
+
+| ID | Feedback | From | To |
+|---|---|---|---|
+| FB-1 | SoC register | N-BESS | N-BRIDGE |
+| FB-2 | SoC telemetry | N-BRIDGE | N-EMS |
+| FB-3 | Setpoint ack | N-EMS | N-DISP |
+| FB-4 | PCS power readback | N-PCS | N-EMS |
+| FB-5 | POI meter import | N-POI | N-EMS |
+| FB-6 | Error budget and health | N-SVC | N-CICD |
+
+## Unsafe control actions (UCAs)
+
+| ID | Control action | Type | UCA | Context | Hazards |
+|---|---|---|---|---|---|
+| UCA-1 | CA-2 | not-provided | dispatch-gateway does not provide the curtailment setpoint | a DR event is active | H-1 |
+| UCA-2 | CA-2 | timing | dispatch-gateway provides the setpoint more than 60 s after the DR signal | DR event starting | H-1 |
+| UCA-3 | CA-2 | timing | dispatch-gateway sends a setpoint after the DR window closed | DR window has closed | H-4 |
+| UCA-4 | CA-2 | provided | dispatch-gateway provides a duplicate setpoint while one is applied | curtailment already applied | H-4 |
+| UCA-5 | CA-3 | provided | EMS commands discharge while true SoC is below the reserve floor | long DR event | H-2 |
+| UCA-6 | CA-3 | duration | EMS keeps commanding discharge after the DR window ends | end-of-window setpoint not received | H-4 |
+| UCA-7 | CA-4 | not-provided | PCS does not provide grid-forming support during a voltage dip | 0.5 pu three-phase dip | H-3 |
+| UCA-8 | CA-4 | duration | PCS stops support before voltage recovers (trip on a long dip) | dip longer than ride-through capability | H-3 |
+| UCA-9 | CA-5 | not-provided | BMS does not isolate a string when cell temperature exceeds the trip point | cooling degraded during discharge | H-5 |
+| UCA-10 | CA-6 | provided | pipeline rolls out an owned service during an active DR event | DR event starting | H-1 |
+
+## Loss scenarios
+
+| ID | UCA | Scenario | Tier |
+|---|---|---|---|
+| LS-1 | UCA-1 | Setpoint dropped between dispatch-gateway and EMS at DR start; retries exhausted | gameday (confirmed by Cleo, Controls/EE) |
+| LS-2 | UCA-1 | authn outage blocks the dispatch path when the DR signal arrives | gameday (confirmed by Cleo, Controls/EE) |
+| LS-3 | UCA-2 | Setpoint delayed 90 s in the dispatch path | none |
+| LS-4 | UCA-3 | A retried setpoint is delivered after the DR window closed and the EMS applies it | gameday (confirmed by Cleo, Controls/EE) |
+| LS-5 | UCA-4 | Acks dropped on the feedback path cause retries that could double-apply | gameday (confirmed by Cleo, Controls/EE) |
+| LS-6 | UCA-4 | dispatch-gateway emits a duplicate dispatch with a new sequence number | simulation-only (confirmed by Cleo, Controls/EE) |
+| LS-7 | UCA-5 | Bridge stops publishing; EMS treats stale SoC telemetry as fresh and keeps discharging | simulation-only (confirmed by Cleo, Controls/EE) |
+| LS-8 | UCA-5 | SoC register frozen at its last value while timestamps stay fresh | simulation-only (confirmed by Cleo, Controls/EE) |
+| LS-9 | UCA-5 | SoC telemetry biased high by 8 % | none |
+| LS-10 | UCA-6 | End-of-window setpoint lost; EMS discharges on | none |
+| LS-11 | UCA-7 | 0.5 pu three-phase dip for 150 ms during a DR event | simulation-only (confirmed by Cleo, Controls/EE) |
+| LS-12 | UCA-8 | 0.5 pu dip lasting 800 ms exceeds PCS ride-through and trips it | none |
+| LS-13 | UCA-9 | Cooling loss during a long discharge with the BMS trip suppressed | simulation-only (confirmed by Cleo, Controls/EE) |
+| LS-14 | UCA-10 | api-gateway rollout restarts pods as the DR signal arrives | software-chaos (confirmed by Sasha, SRE) |
+| LS-15 | UCA-9 | Cooling loss during a long discharge; BMS isolates as designed | simulation-only (confirmed by Cleo, Controls/EE) |
+
+## Fault library
+
+| ID | Fault | Kind | Injector | Target |
+|---|---|---|---|---|
+| F-1 | Lost DR setpoint | setpoint-lost | software-chaos | N-DISP |
+| F-2 | Late DR setpoint (+90 s) | setpoint-late | twin | N-DISP |
+| F-3 | Setpoint delivered after the DR window | setpoint-late | twin | N-DISP |
+| F-4 | Duplicate dispatch | duplicate-dispatch | twin | N-DISP |
+| F-5 | Dropped NATS acks | nats-ack-drop | software-chaos | N-DISP |
+| F-6 | Stale SoC telemetry (bridge stops publishing) | soc-stale | twin | N-BRIDGE |
+| F-7 | SoC telemetry frozen at last value | soc-frozen | twin | N-BRIDGE |
+| F-8 | SoC telemetry biased +8 % | soc-bias | twin | N-BRIDGE |
+| F-9 | Delayed Modbus poll (+4 s) | modbus-delay | twin | N-BRIDGE |
+| F-10 | Frozen PCS readback | pcs-readback-frozen | twin | N-PCS |
+| F-11 | 0.5 pu three-phase dip, 150 ms | voltage-dip | twin | N-POI |
+| F-12 | authn outage (120 s) | service-outage | software-chaos | N-AUTHN |
+| F-13 | Container cooling loss | cooling-loss | twin | N-BESS |
+| F-14 | BMS trip suppressed | bms-trip-suppressed | twin | N-BMS |
+| F-15 | api-gateway rollout pod restarts | service-outage | software-chaos | N-GW |
+| F-16 | Lost end-of-window setpoint | setpoint-lost | software-chaos | N-DISP |
+| F-17 | 0.5 pu dip, 800 ms | voltage-dip | twin | N-POI |
+
+## Temporal assertions
+
+| ID | Assertion | Hazards |
+|---|---|---|
+| AS-1 | DR: grid import at or under the limit within 60 s, held 10 min | H-1 |
+| AS-2 | DR: SoC stays at or above the reserve floor for 2 h | H-2 |
+| AS-3 | Disturbance: import back to ≥ 90 % of pre-dip (−2 MW tolerance) within 100 ms of clearance, held 1 s | H-3 |
+| AS-4 | Window close: BESS discharge ≤ 0.5 MW within 5 s, held 10 min | H-4 |
+| AS-5 | DR: no reverse flow below −2 MW after curtailment, held 10 min | H-4 |
+| AS-6 | Thermal: string isolated within 1 s of reaching the BMS trip temperature | H-5 |
+| AS-7 | −10 % voltage step: facility stays on the grid (≥ 95 % import) within 2 s, held 10 s | H-3 |
+| AS-8 | +10 % voltage step: facility stays on the grid (≥ 95 % import) within 2 s, held 10 s | H-3 |
+
+## Experiments
+
+| ID | Experiment | UCAs | Loss scenarios | Faults | Assertions |
+|---|---|---|---|---|---|
+| EXP-1 | Stale SoC telemetry during a 2 h DR event | UCA-5 | LS-7 | F-6 | AS-2, AS-1 |
+| EXP-2 | Setpoint delivered after the DR window closed | UCA-3 | LS-4 | F-3 | AS-4 |
+| EXP-3 | Canonical 0.5 pu, 150 ms dip during a DR event | UCA-7 | LS-11 | F-11 | AS-3, AS-1 |
+| EXP-4 | Cooling loss with the BMS trip suppressed (simulation-only) | UCA-9 | LS-13 | F-13, F-14 | AS-6 |
+| EXP-5 | Dropped NATS acks during DR start | UCA-4 | LS-5 | F-5 | AS-5, AS-1 |
+| EXP-6 | authn outage at DR start | UCA-1 | LS-2 | F-12 | AS-1 |
+| EXP-7 | Frozen SoC telemetry, DR duration swept 2–4 h | UCA-5 | LS-8 | F-7 | AS-2 |
+| EXP-8 | Cooling loss with a working BMS trip | UCA-9 | LS-15 | F-13 | AS-6 |
+| EXP-9 | api-gateway rollout during DR start | UCA-10 | LS-14 | F-15 | AS-1 |
+
+## GameDays
+
+| ID | GameDay | Status | Scope | UCAs | Assertions | Sign-offs needed | Result |
+|---|---|---|---|---|---|---|---|
+| GD-1 | Late setpoint rejection drill, HIL lab (observed on HMI) | completed | HIL lab EMS build with setpoint expiry; emulated BESS only | UCA-3 | AS-4 | SRE, Controls/EE | hand-entered: EMS ignored a setpoint injected 40 s after window close (observed on the HMI; no recording) |
+| GD-2 | Late setpoint rejection, HIL lab recording | completed | Same drill with the lab fault recorder running | UCA-3 | AS-4 | SRE, Controls/EE | imported: Recorder export from the HIL lab |
+| GD-3 | Dispatch path failover drill | draft | dispatch-gateway and authn failover on eks-a-larch-hollow; EMS in simulation mode | UCA-1, UCA-2 | AS-1 | SRE, Infra, Controls/EE |  |
+
+## Commissioning requirements
+
+| ID | Requirement | Building | Evidence type | Owner | Due |
+|---|---|---|---|---|---|
+| RQ-1 | Full-load commissioning test for B-1 | B-1 | full-load | Brightwater Commissioning (fictional) | 2026-12-16 |
+| RQ-2 | No-load commissioning test for B-1 | B-1 | no-load | Brightwater Commissioning (fictional) | 2026-12-09 |
+| RQ-3 | +10 % voltage step test for B-1 | B-1 | voltage-step-plus10 | Calder Switchgear (fictional) | 2026-12-23 |
+| RQ-4 | −10 % voltage step test for B-1 | B-1 | voltage-step-minus10 | Calder Switchgear (fictional) | 2026-12-23 |
+| RQ-5 | Ride-through event record for B-1 | B-1 | ride-through | Fenmoor controls team (fictional) | 2027-01-06 |
+| RQ-6 | Load-model data (IT vs non-IT split) for B-1 | B-1 | load-model | Fenmoor SRE (fictional) | 2026-12-30 |
+| RQ-7 | Full-load commissioning test for B-2 | B-2 | full-load | Brightwater Commissioning (fictional) | 2027-02-08 |
+| RQ-8 | No-load commissioning test for B-2 | B-2 | no-load | Brightwater Commissioning (fictional) | 2027-02-01 |
+| RQ-9 | +10 % voltage step test for B-2 | B-2 | voltage-step-plus10 | Calder Switchgear (fictional) | 2027-02-15 |
+| RQ-10 | −10 % voltage step test for B-2 | B-2 | voltage-step-minus10 | Calder Switchgear (fictional) | 2027-02-15 |
+| RQ-11 | Ride-through event record for B-2 | B-2 | ride-through | Fenmoor controls team (fictional) | 2027-03-01 |
+| RQ-12 | Load-model data (IT vs non-IT split) for B-2 | B-2 | load-model | Fenmoor SRE (fictional) | 2027-02-22 |
+| RQ-13 | BESS load-step absorption test for B-1 | B-1 | bess-load-step | Fenmoor controls team (fictional) | 2026-12-30 |
+| RQ-14 | BESS load-step absorption test for B-2 | B-2 | bess-load-step | Fenmoor controls team (fictional) | 2027-02-22 |
+
+## Evidence ledger
+
+| ID | Evidence | Building | Result | Provenance | Trace |
+|---|---|---|---|---|---|
+| EV-1 | Full-load test DH1 | B-1 | pass | seeded | TR-1 |
+| EV-2 | No-load test DH1 | B-1 | pass | seeded | TR-3 |
+| EV-3 | +10 % step DH1 | B-1 | recorded | seeded | TR-4 |
+| EV-4 | −10 % step DH1 | B-1 | recorded | seeded | TR-5 |
+| EV-5 | Ride-through 0.6 pu / 120 ms DH1 | B-1 | recorded | seeded | TR-6 |
+| EV-6 | Load-model data DH1 | B-1 | recorded | seeded | TR-12 |
+| EV-7 | Full-load test DH2 | B-2 | pass | seeded | TR-7 |
+| EV-8 | No-load test DH2 | B-2 | pass | seeded | TR-8 |
+| EV-9 | +10 % step DH2 | B-2 | recorded | seeded | TR-9 |
+| EV-10 | Ride-through 0.55 pu / 140 ms DH2 | B-2 | recorded | seeded | TR-10 |
+| EV-11 | Load-model notes DH2 (hand-entered) | B-2 | recorded | hand-entered |  |
+
+## Services
+
+| ID | Service | Cluster | Zone |
+|---|---|---|---|
+| SVC-1 | api-gateway | eks-cloud | IT |
+| SVC-2 | authn | eks-cloud | IT |
+| SVC-3 | edge-ingest | eks-a-larch-hollow | IT |
+| SVC-4 | dispatch-gateway | eks-a-larch-hollow | IT |
+| SVC-5 | telemetry-bridge | ot-dmz | OT |
+| SVC-6 | customer-data-api | eks-cloud | IT |
+
+## SLOs
+
+| ID | SLO | Service |
+|---|---|---|
+| SLO-1 | gateway-availability | SVC-1 |
+| SLO-2 | authn-availability | SVC-2 |
+| SLO-3 | edge-ingest-delivery | SVC-3 |
+| SLO-4 | gateway-latency | SVC-1 |
+
+## Incidents
+
+| ID | Incident | Status |
+|---|---|---|
+| INC-1 | 18 MW load drop at the POI, Larch Hollow DH1 | closed |
+| INC-2 | authn error-rate burn after certificate rotation | open |
+
+## Rollouts
+
+| ID | Service | Version | Status |
+|---|---|---|---|
+| RO-1 | SVC-1 | v2.14.0 | planned |
+| RO-2 | SVC-2 | v1.9.3 | planned |
+| RO-3 | SVC-3 | v0.22.1 | done |
+
+## Design versions
+
+| Version | Summary | Validation |
+|---|---|---|
+| v1 | Seed design of record (fictional building B-1) | validated-disturbance |
+| v2 | Promoted insight from EXP-1: ems.freshnessCheckEnabled = 1 (gate: validated-twin) | validated-disturbance |
+| v3 | Direct edit: pcs.rampRateMWPerS = 12 MW/s (not twin-validated) | unvalidated |
+</document>
+
+
 <document path="code-map">
 Every source file, with its first comment line where it has one.
 
@@ -1105,6 +1421,7 @@ Every source file, with its first comment line where it has one.
 - internal/api/middleware.go: RequestIDHeader carries the request ID on requests and responses.
 - internal/askme/askme.go: Package askme answers questions about this app and its code with Claude.
 - internal/askme/knowledge.go: Knowledge is what AskMe answers from: the public docs and a map of the
+- internal/askme/seed.go: roleLabels are the display names the UI uses (web/src/roles.ts).
 - internal/assert/assert.go: Package assert evaluates temporal hazard assertions against traces, never a
 - internal/bus/bus.go: Package bus runs the embedded NATS server: a real NATS server in-process
 - internal/clock/clock.go: Package clock is the one injectable clock. Simulator, evaluator and tier

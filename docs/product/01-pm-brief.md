@@ -161,7 +161,7 @@ The hero is built deep; the support modules work but are lighter.
 **Personas and confirmation**
 - **R62** A named human confirms through a password-less mock sign-in.
   - The confirmer is always the signed-in persona, chosen in a persona picker with no password.
-  - Each workspace seeds fictional personas with fixed roles: SRE, infra, controls/EE, service team, compliance and leadership. A fresh link opens as the SRE.
+  - Each workspace seeds fictional personas with fixed roles: SRE, infra, controls/EE, service team, compliance, leadership and product (the data center product manager, who lands on Plant & commissioning). A fresh link opens as the SRE.
   - Only a controls/EE persona can confirm a tier that touches BESS, PCS or PLC. Anyone else gets a visible refusal naming the rule.
   - The evaluator can add personas or change roles. Every persona creation, role change and switch is written to the workspace audit trail and shown beside the confirmations it affects.
   - Persona names are fictional and chosen by the app, never typed: each name starts with the same letter as its role, such as Ernie the Engineer or Paula the Project Manager. A persona the evaluator adds gets a name by the same rule. There are no free-text persona names, so the store holds no real names. (Amended 2026-11-04 per security decision D2; replaces "names the evaluator types are flagged user-entered".)
