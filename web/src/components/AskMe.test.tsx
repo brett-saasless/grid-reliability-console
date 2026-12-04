@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AskMe } from "./AskMe";
 
 describe("AskMe button", () => {
@@ -11,6 +11,8 @@ describe("AskMe button", () => {
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
     }));
+    // jsdom has no scrollTo; the log scrolls to the newest answer.
+    Element.prototype.scrollTo = () => undefined;
   });
   afterEach(() => {
     cleanup();
@@ -31,5 +33,21 @@ describe("AskMe button", () => {
     expect(button.classList.contains("askme-pulse")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Close AskMe" }));
     expect(button.classList.contains("askme-pulse")).toBe(false);
+  });
+  it("sends the open page with the question, and no workspace data", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response('{"t":"text","v":"The trace."}\n{"t":"done"}\n', { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AskMe ws="w1" page="Traceability › L-2 (/traceability#L-2)" />);
+    fireEvent.click(screen.getByRole("button", { name: "AskMe" }));
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "What am I looking at?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(screen.getByText("The trace.")).toBeTruthy());
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({
+      messages: [{ role: "user", text: "What am I looking at?" }],
+      page: "Traceability › L-2 (/traceability#L-2)",
+    });
   });
 });

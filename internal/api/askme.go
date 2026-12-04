@@ -28,13 +28,14 @@ const askMaxBody = 64 << 10
 // {"t":"text","v":"..."} pieces, then one {"t":"done",...} or
 // {"t":"error","v":"..."}. The conversation arrives with each request and is
 // never stored.
-func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
+func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, p *model.Persona) {
 	if s.cfg.AskMe == nil {
 		s.fail(w, r, refusal.New(refusal.AskMeOff, "AskMe is not set up on this server", "the server needs an Anthropic API key"))
 		return
 	}
 	var body struct {
 		Messages []askme.Turn `json:"messages"`
+		Page     string       `json:"page"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, askMaxBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -44,6 +45,15 @@ func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 	if err := askme.Validate(body.Messages); err != nil {
 		s.fail(w, r, refusal.New(refusal.AskMeInput, err.Error(), "shorten or restart the conversation"))
 		return
+	}
+	if err := askme.ValidatePage(body.Page); err != nil {
+		s.fail(w, r, refusal.New(refusal.AskMeInput, err.Error(), "send the page as one short line"))
+		return
+	}
+	// Who is asking comes from the workspace, not from the request body.
+	visitor := askme.Visitor{Page: body.Page}
+	if p != nil {
+		visitor.PersonaID, visitor.Name, visitor.Role = p.ID, p.Name, p.Role
 	}
 	if !s.askIPLimiter.allow(s.clientIP(r), time.Now()) {
 		s.fail(w, r, refusal.Newf(refusal.RateLimitAskMe, "try again later", "this address asked AskMe %d questions in the last hour", askPerHourPerIP))
@@ -70,7 +80,7 @@ func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 			flusher.Flush()
 		}
 	}
-	res, err := s.cfg.AskMe.Ask(r.Context(), body.Messages, func(text string) {
+	res, err := s.cfg.AskMe.Ask(r.Context(), body.Messages, visitor, func(text string) {
 		send(map[string]string{"t": "text", "v": text})
 	})
 	if err != nil {

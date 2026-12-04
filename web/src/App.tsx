@@ -262,6 +262,19 @@ function SectionCrumbs() {
   );
 }
 
+// usePageLabel names the open page for AskMe: its breadcrumb and its path
+// inside the workspace, never the workspace ID.
+function usePageLabel(): string {
+  const { base } = useWorkspace();
+  const { pathname, hash } = useLocation();
+  const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+  const crumbs = crumbsFor(rest, hash, base).map((c) => c.label).join(" › ");
+  // An anchor is decoded for the crumb, so drop anything the server refuses.
+  return Array.from(`${crumbs} (${rest || "/"}${hash})`)
+    .filter((ch) => ch >= " " && ch !== "\u007f" && ch !== "<" && ch !== ">")
+    .join("");
+}
+
 // useTopbarHeight publishes the sticky header's height as --topbar-h, so
 // the breadcrumb bar pins just below it even when the header wraps.
 function useTopbarHeight() {
@@ -279,6 +292,7 @@ function useTopbarHeight() {
 function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
   const { state, base, derived, ws, meta, lastChange } = useWorkspace();
   useTopbarHeight();
+  const page = usePageLabel();
   return (
     <>
       <a className="skip" href="#main">
@@ -309,7 +323,7 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
         >
           {theme === "dark" ? "Light" : "Dark"}
         </button>
-        {meta.askme && <AskMe ws={ws} />}
+        {meta.askme && <AskMe ws={ws} page={page} />}
         <PersonaPicker />
       </header>
       <ExpiryNotice />

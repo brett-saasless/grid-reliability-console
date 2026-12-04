@@ -43,9 +43,12 @@ interface StreamEvent {
 async function ask(
   ws: string,
   turns: Turn[],
+  page: string,
   onText: (t: string) => void,
 ): Promise<{ refused?: boolean; truncated?: boolean }> {
-  const res = await request("POST", `/api/w/${ws}/askme`, { messages: turns });
+  // The page name helps AskMe answer "what am I looking at?". The persona is
+  // already in the X-Persona header; no workspace data is sent.
+  const res = await request("POST", `/api/w/${ws}/askme`, { messages: turns, page });
   if (!res.body) throw new Error("AskMe could not answer.");
   const reader = res.body.getReader();
   const dec = new TextDecoder();
@@ -68,7 +71,9 @@ async function ask(
   throw new Error("The answer was cut off; try again.");
 }
 
-export function AskMe({ ws }: { ws: string }) {
+// page is the open page as a breadcrumb and path, e.g.
+// "Traceability › L-2 (/traceability#L-2)"; the workspace ID is never in it.
+export function AskMe({ ws, page = "" }: { ws: string; page?: string }) {
   const [open, setOpen] = useState(false);
   // The launch animation (glow 15 s, icon 30 s, both CSS) runs until it ends
   // or AskMe is first opened.
@@ -131,7 +136,7 @@ export function AskMe({ ws }: { ws: string }) {
     setStatus("Answering…");
     try {
       let got = "";
-      const r = await ask(ws, history, (t) => {
+      const r = await ask(ws, history, page.slice(0, 200), (t) => {
         got += t;
         setTurns((ts) => ts.map((x, i) => (i === ts.length - 1 ? { ...x, text: x.text + t } : x)));
       });
@@ -196,7 +201,8 @@ export function AskMe({ ws }: { ws: string }) {
           </div>
           <p className="small muted">
             Answers about this app and its code, from Claude, using the project's public docs and code map. It
-            can't see or change your workspace, and it can be wrong. Other topics: use your own AI assistant.
+            can't see or change your workspace (it is told only your persona and the page you're on), and it can be
+            wrong. Other topics: use your own AI assistant.
             Don't type personal or confidential information.
           </p>
           <div className="askme-log" ref={log}>

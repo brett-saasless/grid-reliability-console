@@ -17,6 +17,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"gridrc/internal/workspace"
 )
 
 const (
@@ -55,6 +57,49 @@ const (
 type Turn struct {
 	Role string `json:"role"` // user | assistant
 	Text string `json:"text"`
+}
+
+// Visitor is what the app knows about who is asking and where: the acting
+// persona (resolved by the server from the workspace, never from text the
+// visitor typed) and the page they have open. It carries no workspace data.
+type Visitor struct {
+	PersonaID string
+	Name      string
+	Role      string
+	Page      string // breadcrumb and path, e.g. "Traceability › L-2 (/traceability#L-2)"
+}
+
+// maxPageChars caps the page description the browser sends.
+const maxPageChars = 200
+
+// ValidatePage checks the page description: one short printable line.
+func ValidatePage(page string) error {
+	if len([]rune(page)) > maxPageChars {
+		return fmt.Errorf("the page description is longer than %d characters", maxPageChars)
+	}
+	for _, r := range page {
+		if r < 0x20 || r == 0x7f || r == '<' || r == '>' {
+			return errors.New("the page description has characters it cannot contain")
+		}
+	}
+	return nil
+}
+
+// context renders the visitor block that follows the cached knowledge pack.
+func (v Visitor) context() string {
+	if v.PersonaID == "" && v.Page == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<visitor>\nSet by the app for this question, not typed by the visitor. Use it when they ask what they are looking at, what they can do or where to go next. Their workspace may differ from the seed, and you still cannot see its contents.\n")
+	if v.PersonaID != "" {
+		fmt.Fprintf(&b, "Acting as: %s (%s), role %s, can edit %s.\n", v.Name, v.PersonaID, label(v.Role), editAreas(workspace.Rights()[v.Role]))
+	}
+	if v.Page != "" {
+		fmt.Fprintf(&b, "Page open: %s\n", v.Page)
+	}
+	b.WriteString("</visitor>")
+	return b.String()
 }
 
 // Config sets up the service. A Service with no API key is never built.
@@ -216,8 +261,11 @@ type Result struct {
 
 // Ask streams an answer to the last question, calling onText with each piece
 // of text as it arrives.
-func (s *Service) Ask(ctx context.Context, turns []Turn, onText func(string)) (Result, error) {
+func (s *Service) Ask(ctx context.Context, turns []Turn, v Visitor, onText func(string)) (Result, error) {
 	if err := Validate(turns); err != nil {
+		return Result{}, err
+	}
+	if err := ValidatePage(v.Page); err != nil {
 		return Result{}, err
 	}
 	select {
@@ -226,7 +274,8 @@ func (s *Service) Ask(ctx context.Context, turns []Turn, onText func(string)) (R
 	default:
 		return Result{}, ErrBusy
 	}
-	chars := 0
+	visitor := v.context()
+	chars := len(visitor)
 	for _, t := range turns {
 		chars += len(t.Text)
 	}
@@ -262,6 +311,12 @@ func (s *Service) Ask(ctx context.Context, turns []Turn, onText func(string)) (R
 		// model in the same call rather than ending the answer.
 		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
 		Fallbacks: anthropic.BetaFallbacksParamOfDefault(),
+	}
+
+	// The visitor block comes after the cache breakpoint, so it changes per
+	// question without invalidating the cached pack.
+	if visitor != "" {
+		params.System = append(params.System, anthropic.BetaTextBlockParam{Text: visitor})
 	}
 
 	stream := s.client.Beta.Messages.NewStreaming(ctx, params)

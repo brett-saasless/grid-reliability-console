@@ -230,7 +230,8 @@ test("AskMe streams an answer and is hidden when the server has no key", async (
   await expect(panel.getByRole("status")).toHaveText("Answer complete.");
   await expect(panel).toContainText("agents he directed");
   await expect(panel.getByRole("link", { name: /README\.md/ })).toHaveAttribute("rel", "noopener noreferrer");
-  expect(sent).toEqual({ messages: [{ role: "user", text: "Who built this, and how?" }] });
+  // The open page rides along; the persona is in the X-Persona header, and no workspace ID or data is sent.
+  expect(sent).toEqual({ messages: [{ role: "user", text: "Who built this, and how?" }], page: "Dashboard (/)" });
   for (const theme of ["light", "dark"]) {
     await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
     const r = await new AxeBuilder({ page }).include(".askme").withTags(WCAG_TAGS).analyze();

@@ -88,7 +88,8 @@ The **AskMe** button next to the persona opens a side panel that answers questio
 
 It is off unless `GRIDRC_ASKME_API_KEY` is set. It needs an API key from the Anthropic Console; a Claude subscription cannot power a public site.
 
-- **What it knows.** A knowledge pack built by `make askme` (`internal/askme/knowledge.md`): this README, the brief, the design and implementation notes, the domain notes, a table of the seed workspace (every persona and what its role can edit, and every hazard, UCA, loss scenario, experiment, GameDay, requirement and evidence row by ID), and a one-line map of every source file. It cannot see a visitor's own workspace or which persona they picked; it answers from the seed and says so.
+- **What it knows.** A knowledge pack built by `make askme` (`internal/askme/knowledge.md`): this README, the brief, the design and implementation notes, the domain notes, a table of the seed workspace (every persona and what its role can edit, and every hazard, UCA, loss scenario, experiment, GameDay, requirement and evidence row by ID), and a one-line map of every source file. It cannot see a visitor's own workspace; it answers from the seed and says so.
+- **Who and where.** With each question the server adds a short visitor note after the cached pack: the acting persona, its role and what that role can edit (taken from the workspace by the `X-Persona` header, not from the request body), and the open page as its breadcrumb and path (for example `Traceability › L-2 (/traceability#L-2)`). The page is one line of at most 200 characters with no control characters or angle brackets, and it never contains the workspace ID. No workspace contents are sent.
 - **On the page.** The button carries a sparkle icon; on page load it glows for 15 seconds and the icon twinkles for 30, both stopping once AskMe is opened and skipped for visitors who ask for reduced motion.
 
 ### Navigation
