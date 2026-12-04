@@ -19,7 +19,7 @@ type Kind struct {
 	Area   string `json:"area"`
 }
 
-// Edit-rights areas (brief R63).
+// Edit-rights areas.
 const (
 	AreaInventory  = "inventory"
 	AreaStructure  = "control-structure"

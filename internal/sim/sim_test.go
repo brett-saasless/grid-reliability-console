@@ -2,6 +2,7 @@ package sim
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ func testParams() map[string]float64 {
 		PITLoadMW: 50, PMechLoadMW: 20, PBESSPowerMW: 75, PBESSDurationH: 4, PInitialSoC: 80,
 		PRampMWPerS: 35, PLVRTMaxMs: 500, PLVRTMinPU: 0.2, PRestoreMs: 40, PTripRecoveryMs: 5000,
 		PGridForming: 1, PFreshnessCheck: 1, PPlausibilityCheck: 0, PRejectExpired: 0, PDedupe: 1, PImportMarginMW: 1,
-		PAckTimeoutMs: 2000, PMaxRetries: 3, PRetryIntervalMs: 1000, PPollIntervalMs: 1000,
+		PAckTimeoutMs: 2000, PMaxRetries: 3, PPollIntervalMs: 1000,
 		PHeatingCPerS: 0.012, PCoolingPerS: 0.0012, PAmbientC: 25, PBMSTripC: 55,
 		PSoCFloor: 50, PFreshnessMs: 5000, PDRImportLimitMW: 0, PDRCurtailWithinMs: 60000, PRideThroughRestoreMs: 100,
 		PToleranceRMSEPercent: 5,
@@ -59,7 +60,7 @@ var postWindow = &model.Assertion{ID: "AS-4", Trigger: model.Condition{Signal: "
 
 func TestBaselineDRMeetsCurtailmentAndFloor(t *testing.T) {
 	p := testParams()
-	tr, err := Run(context.Background(), testBus, "ws.t.run.base", p, drScenario(), 7)
+	tr, err := Run(t.Context(), testBus, "ws.t.run.base", p, drScenario(), 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,18 +78,18 @@ func TestBaselineDRMeetsCurtailmentAndFloor(t *testing.T) {
 func TestDeterministicForSeed(t *testing.T) {
 	p := testParams()
 	sc := drScenario(FaultSpec{ID: "F", Kind: FSoCBias, Params: map[string]float64{"atS": 600, "durationMs": 600_000, "biasPercent": 5}})
-	a, err := Run(context.Background(), testBus, "ws.t.run.d1", p, sc, 42)
+	a, err := Run(t.Context(), testBus, "ws.t.run.d1", p, sc, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := Run(context.Background(), testBus, "ws.t.run.d2", p, sc, 42)
+	b, err := Run(t.Context(), testBus, "ws.t.run.d2", p, sc, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("same seed produced different traces")
 	}
-	c, err := Run(context.Background(), testBus, "ws.t.run.d3", p, sc, 43)
+	c, err := Run(t.Context(), testBus, "ws.t.run.d3", p, sc, 43)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,14 +103,14 @@ func TestCanonicalDipRidesThroughAndLongDipTrips(t *testing.T) {
 	dip := func(ms float64) Scenario {
 		return Scenario{HorizonMs: 20_000, Faults: []FaultSpec{{ID: "F", Kind: FVoltageDip, Params: map[string]float64{"atS": 5, "durationMs": ms, "depthPU": 0.5}}}}
 	}
-	tr, err := Run(context.Background(), testBus, "ws.t.run.dip1", p, dip(150), 1)
+	tr, err := Run(t.Context(), testBus, "ws.t.run.dip1", p, dip(150), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v := eval(t, restore, tr, p); v != assert.Pass {
 		t.Fatalf("0.5 pu 150 ms dip: %s", v)
 	}
-	tr, err = Run(context.Background(), testBus, "ws.t.run.dip2", p, dip(900), 1)
+	tr, err = Run(t.Context(), testBus, "ws.t.run.dip2", p, dip(900), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestStaleTelemetryWithoutFreshnessCheckBreachesFloor(t *testing.T) {
 	p[PFreshnessCheck] = 0
 	p[PInitialSoC] = 70
 	sc := drScenario(FaultSpec{ID: "F", Kind: FSoCStale, Params: map[string]float64{"atS": 600, "durationMs": 3_000_000}})
-	tr, err := Run(context.Background(), testBus, "ws.t.run.stale", p, sc, 3)
+	tr, err := Run(t.Context(), testBus, "ws.t.run.stale", p, sc, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestStaleTelemetryWithoutFreshnessCheckBreachesFloor(t *testing.T) {
 		t.Fatalf("expected floor breach without freshness check, got %s", v)
 	}
 	p[PFreshnessCheck] = 1
-	tr, err = Run(context.Background(), testBus, "ws.t.run.stale2", p, sc, 3)
+	tr, err = Run(t.Context(), testBus, "ws.t.run.stale2", p, sc, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestStaleTelemetryWithoutFreshnessCheckBreachesFloor(t *testing.T) {
 func TestLateSetpointAfterWindowAndRejectExpired(t *testing.T) {
 	p := testParams()
 	sc := drScenario(FaultSpec{ID: "F", Kind: FSetpointLate, Params: map[string]float64{"atS": 60, "durationMs": 10_000, "delayMs": 3_700_000}})
-	tr, err := Run(context.Background(), testBus, "ws.t.run.late", p, sc, 3)
+	tr, err := Run(t.Context(), testBus, "ws.t.run.late", p, sc, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func TestLateSetpointAfterWindowAndRejectExpired(t *testing.T) {
 		t.Fatalf("late setpoint should discharge after window, got %s", v)
 	}
 	p[PRejectExpired] = 1
-	tr, err = Run(context.Background(), testBus, "ws.t.run.late2", p, sc, 3)
+	tr, err = Run(t.Context(), testBus, "ws.t.run.late2", p, sc, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,11 +171,11 @@ func TestSweepCapAndTimeout(t *testing.T) {
 	in := ExperimentInput{WorkspaceID: "t", RunKey: "to", Params: testParams(),
 		Scenario: model.SimScenario{DRStartS: 60, DRDurationS: 3600, HorizonS: 4560},
 		Sweep:    &model.Sweep{Runs: 50, Seed: 1}, Assertions: []*model.Assertion{drImport}}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	res, err := RunExperiment(ctx, testBus, in, nil)
-	if err == nil || res != nil {
-		t.Fatal("expected incomplete sweep with no partial result")
+	if !errors.Is(err, ErrIncomplete) || res != nil {
+		t.Fatalf("want ErrIncomplete and no partial result, got %v, %v", res, err)
 	}
 }
 
@@ -187,23 +188,24 @@ func TestEmbeddedNATSHasNoListener(t *testing.T) {
 func TestConcurrentRunsSamePrefixStayIsolated(t *testing.T) {
 	p := testParams()
 	sc := drScenario(FaultSpec{ID: "F", Kind: FSoCFrozen, Params: map[string]float64{"atS": 600, "durationMs": 3_000_000}})
-	ref, err := Run(context.Background(), testBus, "ws.t.same", p, sc, 5)
+	ref, err := Run(t.Context(), testBus, "ws.t.same", p, sc, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	errs := make(chan error, 3)
-	for i := 0; i < 3; i++ {
+	const workers = 3
+	errs := make(chan error, workers)
+	for range workers {
 		go func() {
-			tr, err := Run(context.Background(), testBus, "ws.t.same", p, sc, 5)
+			tr, err := Run(t.Context(), testBus, "ws.t.same", p, sc, 5)
 			if err == nil && !reflect.DeepEqual(tr, ref) {
-				err = context.Canceled
+				err = errors.New("trace diverged from the sequential run")
 			}
 			errs <- err
 		}()
 	}
-	for i := 0; i < 3; i++ {
+	for range workers {
 		if err := <-errs; err != nil {
-			t.Fatalf("concurrent run diverged or failed: %v", err)
+			t.Fatalf("concurrent run: %v", err)
 		}
 	}
 }

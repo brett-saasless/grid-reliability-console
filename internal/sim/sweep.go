@@ -14,12 +14,36 @@ import (
 	"gridrc/internal/refusal"
 )
 
-// MaxSweepRuns is the hard cap on sweep size (brief R61).
+// MaxSweepRuns is the hard cap on sweep size.
 const MaxSweepRuns = 200
 
-// SweepLimits are the realistic limits a sweep range must stay inside
-// (brief R20, gap G3). Residual voltage, durations and offsets follow the
-// canonical dip parameters and the ≤60 s DR / 1–4 h hold timescales (research §2, §5b).
+// Blast-radius metric constants. The DR and restore thresholds mirror the
+// seeded hazard assertions, so a metric and its assertion agree.
+const (
+	// drSettleMs skips the first minute of a DR window, the curtailment
+	// deadline, before grid import counts toward the DR import metrics.
+	drSettleMs = 60_000
+	// postWindowGraceMs lets the BESS ramp down after a DR window before
+	// discharge counts as post-window.
+	postWindowGraceMs = 2000
+	// postWindowDischargeMW is the BESS output above which the twin counts
+	// post-window discharge.
+	postWindowDischargeMW = 0.5
+	// restoreFraction and restoreOffsetMW define "firm load restored":
+	// import >= restoreFraction × pre-dip import + restoreOffsetMW.
+	restoreFraction = 0.9
+	restoreOffsetMW = -2
+	// msPerHour converts MW × ms to MWh.
+	msPerHour = 3_600_000
+	// sweepPCGStream is the PCG stream selector for sweep parameter draws.
+	sweepPCGStream = 0xA5A5A5A5
+)
+
+// SweepLimits are the realistic limits a sweep range must stay inside:
+// residual voltage, durations and offsets follow canonical dip parameters,
+// DR events of up to 60 s notice and 1–4 h hold. They are deliberately
+// narrower than the schema bounds in specs/entities.cue #FaultParams, which
+// only reject impossible values.
 var SweepLimits = map[string][2]float64{
 	"depthPU":     {0.0, 0.9},
 	"stepPU":      {-0.1, 0.1},
@@ -47,18 +71,14 @@ func RunSpec(in ExperimentInput, i int) (Scenario, uint64) {
 	sc := in.Scenario
 	faults := make([]FaultSpec, len(in.Faults))
 	for k, f := range in.Faults {
-		p := map[string]float64{}
-		for pk, pv := range f.Params {
-			p[pk] = pv
-		}
-		faults[k] = FaultSpec{ID: f.ID, Kind: f.Kind, TargetNode: f.TargetNode, Params: p}
+		faults[k] = f.clone()
 	}
 	var seed uint64 = 1
 	if in.Sweep != nil {
 		seed = in.Sweep.Seed + uint64(i)
 	}
 	if in.Sweep != nil && i > 0 {
-		rng := rand.New(rand.NewPCG(seed, 0xA5A5A5A5))
+		rng := rand.New(rand.NewPCG(seed, sweepPCGStream))
 		for _, r := range in.Sweep.Ranges {
 			v := r.Min + rng.Float64()*(r.Max-r.Min)
 			target, param, _ := strings.Cut(r.Target, ".")
@@ -84,25 +104,25 @@ func ValidateSweep(sw *model.Sweep) error {
 		return nil
 	}
 	if sw.Runs < 1 || sw.Runs > MaxSweepRuns {
-		return refusal.Newf("R61.sweep-cap", fmt.Sprintf("set runs between 1 and %d", MaxSweepRuns),
+		return refusal.Newf(refusal.SweepRuns, fmt.Sprintf("set runs between 1 and %d", MaxSweepRuns),
 			"a sweep of %d runs is outside 1–%d runs", sw.Runs, MaxSweepRuns)
 	}
 	for _, r := range sw.Ranges {
 		_, param, ok := strings.Cut(r.Target, ".")
 		lim, known := SweepLimits[param]
 		if !ok || !known {
-			return refusal.Newf("R20.sweep-target", "target a fault parameter such as F-3.durationMs, or scenario.drDurationS",
+			return refusal.Newf(refusal.SweepTarget, "target a fault parameter such as F-3.durationMs, or scenario.drDurationS",
 				"sweep target %q is not a sweepable parameter", r.Target)
 		}
 		if r.Min > r.Max || r.Min < lim[0] || r.Max > lim[1] {
-			return refusal.Newf("R20.realistic-limits", fmt.Sprintf("keep %s within %g–%g", param, lim[0], lim[1]),
+			return refusal.Newf(refusal.SweepRange, fmt.Sprintf("keep %s within %g–%g", param, lim[0], lim[1]),
 				"sweep range %s %g–%g is outside realistic limits", r.Target, r.Min, r.Max)
 		}
 	}
 	return nil
 }
 
-// ErrIncomplete marks a sweep that hit its wall-clock timeout (brief R61).
+// ErrIncomplete marks a sweep that hit its wall-clock timeout.
 var ErrIncomplete = errors.New("sweep incomplete: timeout reached, partial runs discarded")
 
 // Progress is called after each run.
@@ -123,9 +143,9 @@ func RunExperiment(ctx context.Context, b *bus.Bus, in ExperimentInput, progress
 	for k, a := range in.Assertions {
 		outcomes[k].AssertionID = a.ID
 	}
-	res.Metrics = model.RunMetrics{MinSoCPercent: math.Inf(1), MaxGridImportDuringDRMW: math.Inf(-1), MinGridImportDuringDRMW: math.Inf(1)}
+	res.Metrics = unboundedMetrics()
 	worstScore := -1.0
-	for i := 0; i < runs; i++ {
+	for i := range runs {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrIncomplete, err)
 		}
@@ -137,26 +157,9 @@ func RunExperiment(ctx context.Context, b *bus.Bus, in ExperimentInput, progress
 			}
 			return nil, fmt.Errorf("run %d: %w", i, err)
 		}
-		fails := 0
-		for k, a := range in.Assertions {
-			r, err := assert.Evaluate(a, tr, in.Params)
-			if err != nil {
-				return nil, fmt.Errorf("run %d: %w", i, err)
-			}
-			switch r.Verdict {
-			case assert.Pass:
-				outcomes[k].Pass++
-			case assert.Fail:
-				outcomes[k].Fail++
-				fails++
-				if outcomes[k].FirstViolationMs == 0 {
-					outcomes[k].FirstViolationMs = r.FirstViolationMs
-				}
-			case assert.NotTriggered:
-				outcomes[k].NotTriggered++
-			default:
-				outcomes[k].Inconclusive++
-			}
+		fails, err := tally(outcomes, in.Assertions, tr, in.Params)
+		if err != nil {
+			return nil, fmt.Errorf("run %d: %w", i, err)
 		}
 		m := Metrics(tr, sc)
 		// Worst run: most failed assertions, then the lowest SoC reached.
@@ -169,29 +172,71 @@ func RunExperiment(ctx context.Context, b *bus.Bus, in ExperimentInput, progress
 		}
 	}
 	for k := range outcomes {
-		o := &outcomes[k]
-		switch {
-		case o.Fail > 0:
-			o.Verdict = assert.Fail
-		case o.Inconclusive > 0:
-			o.Verdict = assert.Inconclusive
-		case o.Pass > 0:
-			o.Verdict = assert.Pass
-		default:
-			o.Verdict = assert.NotTriggered
-		}
+		outcomes[k].Verdict = sweepVerdict(outcomes[k])
 	}
 	res.Assertions = outcomes
-	if math.IsInf(res.Metrics.MinSoCPercent, 0) {
-		res.Metrics.MinSoCPercent = 0
-	}
-	if math.IsInf(res.Metrics.MaxGridImportDuringDRMW, 0) {
-		res.Metrics.MaxGridImportDuringDRMW = 0
-	}
-	if math.IsInf(res.Metrics.MinGridImportDuringDRMW, 0) {
-		res.Metrics.MinGridImportDuringDRMW = 0
-	}
+	zeroUnbounded(&res.Metrics)
 	return res, nil
+}
+
+// tally evaluates each assertion against one run's trace, adds the verdict
+// to its outcome, and returns how many assertions failed.
+func tally(outcomes []model.AssertionOutcome, as []*model.Assertion, tr *model.Trace, p map[string]float64) (int, error) {
+	fails := 0
+	for k, a := range as {
+		r, err := assert.Evaluate(a, tr, p)
+		if err != nil {
+			return 0, err
+		}
+		switch r.Verdict {
+		case assert.Pass:
+			outcomes[k].Pass++
+		case assert.Fail:
+			outcomes[k].Fail++
+			fails++
+			if outcomes[k].FirstViolationMs == 0 {
+				outcomes[k].FirstViolationMs = r.FirstViolationMs
+			}
+		case assert.NotTriggered:
+			outcomes[k].NotTriggered++
+		default:
+			outcomes[k].Inconclusive++
+		}
+	}
+	return fails, nil
+}
+
+// sweepVerdict rolls an assertion's per-run counts into one verdict: any
+// failure fails it, then any inconclusive run, then any pass.
+func sweepVerdict(o model.AssertionOutcome) string {
+	switch {
+	case o.Fail > 0:
+		return assert.Fail
+	case o.Inconclusive > 0:
+		return assert.Inconclusive
+	case o.Pass > 0:
+		return assert.Pass
+	default:
+		return assert.NotTriggered
+	}
+}
+
+// unboundedMetrics is the starting point for min/max accumulation.
+func unboundedMetrics() model.RunMetrics {
+	return model.RunMetrics{MinSoCPercent: math.Inf(1), MaxGridImportDuringDRMW: math.Inf(-1), MinGridImportDuringDRMW: math.Inf(1)}
+}
+
+// zeroUnbounded reports zero for any min/max that no sample ever touched.
+func zeroUnbounded(m *model.RunMetrics) {
+	if math.IsInf(m.MinSoCPercent, 0) {
+		m.MinSoCPercent = 0
+	}
+	if math.IsInf(m.MaxGridImportDuringDRMW, 0) {
+		m.MaxGridImportDuringDRMW = 0
+	}
+	if math.IsInf(m.MinGridImportDuringDRMW, 0) {
+		m.MinGridImportDuringDRMW = 0
+	}
 }
 
 // Representative regenerates the trace of run i (deterministic, so traces are
@@ -203,7 +248,7 @@ func Representative(ctx context.Context, b *bus.Bus, in ExperimentInput, i int) 
 
 // Metrics computes blast-radius metrics from one trace.
 func Metrics(tr *model.Trace, sc Scenario) model.RunMetrics {
-	m := model.RunMetrics{MinSoCPercent: math.Inf(1), MaxGridImportDuringDRMW: math.Inf(-1), MinGridImportDuringDRMW: math.Inf(1)}
+	m := unboundedMetrics()
 	drEnd := sc.DRStartMs + sc.DRDurationMs
 	soc := tr.Channels["soc_percent"]
 	imp := tr.Channels["grid_import_mw"]
@@ -215,17 +260,17 @@ func Metrics(tr *model.Trace, sc Scenario) model.RunMetrics {
 	for i, t := range tr.T {
 		m.MinSoCPercent = math.Min(m.MinSoCPercent, soc[i])
 		m.MaxCellTempC = math.Max(m.MaxCellTempC, temp[i])
-		if sc.DRDurationMs > 0 && t >= sc.DRStartMs+60_000 && t < drEnd {
+		if sc.DRDurationMs > 0 && t >= sc.DRStartMs+drSettleMs && t < drEnd {
 			m.MaxGridImportDuringDRMW = math.Max(m.MaxGridImportDuringDRMW, imp[i])
 			m.MinGridImportDuringDRMW = math.Min(m.MinGridImportDuringDRMW, imp[i])
 		}
-		if sc.DRDurationMs > 0 && t >= drEnd+2000 && bess[i] > 0.5 && i > 0 {
-			m.PostWindowDischargeMWh += bess[i] * float64(t-tr.T[i-1]) / 3_600_000
+		if sc.DRDurationMs > 0 && t >= drEnd+postWindowGraceMs && bess[i] > postWindowDischargeMW && i > 0 {
+			m.PostWindowDischargeMWh += bess[i] * float64(t-tr.T[i-1]) / msPerHour
 		}
-		if i > 0 && volt[i] >= 0.9 && volt[i-1] < 0.9 {
+		if i > 0 && volt[i] >= dipThresholdPU && volt[i-1] < dipThresholdPU {
 			clearAt = t
 		}
-		if clearAt >= 0 && imp[i] >= 0.9*ref[i]-2 {
+		if clearAt >= 0 && imp[i] >= restoreFraction*ref[i]+restoreOffsetMW {
 			m.MaxRestoreAfterClearMs = math.Max(m.MaxRestoreAfterClearMs, float64(t-clearAt))
 			clearAt = -1
 		}
@@ -245,6 +290,7 @@ func mergeMetrics(dst *model.RunMetrics, m model.RunMetrics) {
 
 // ReplayScenario builds the twin scenario that reproduces a recorded trace.
 func ReplayScenario(r *model.Replay) Scenario {
+	// Replays sample every 10 ms so they line up with recorder-rate data.
 	sc := Scenario{HorizonMs: r.HorizonMs, RecordEveryMs: 10}
 	switch r.Kind {
 	case "setpoint-step":

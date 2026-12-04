@@ -1,6 +1,10 @@
-// Command server runs the Grid Reliability Console: API, chaos-twin
-// simulator, assertion evaluator, tier-rule engine and embedded NATS in one
-// process (brief R47). Configuration is twelve-factor env vars.
+// Command server runs the Grid Reliability Console in one process: the HTTP
+// API and embedded web app, the chaos-twin simulator, the assertion
+// evaluator, the tier-rule engine and an embedded NATS server.
+//
+// It is configured by environment variables (see config.go) and logs JSON to
+// stdout. On SIGINT or SIGTERM it stops accepting requests, ends open event
+// streams, cancels running simulation jobs and waits briefly for them.
 package main
 
 import (
@@ -12,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -36,52 +39,56 @@ import (
 	"gridrc/web"
 )
 
-func env(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
-}
-
-func envInt(k string, def int) int {
-	if v, err := strconv.Atoi(os.Getenv(k)); err == nil {
-		return v
-	}
-	return def
-}
+const (
+	// readHeaderTimeout bounds slow-header clients. There is no write
+	// timeout: SSE and AskMe responses stream for as long as they need.
+	readHeaderTimeout = 10 * time.Second
+	// idleTimeout closes idle keep-alive connections.
+	idleTimeout = 2 * time.Minute
+	// shutdownTimeout bounds draining HTTP requests on shutdown.
+	shutdownTimeout = 10 * time.Second
+	// jobDrainTimeout bounds waiting for cancelled simulation jobs to return.
+	jobDrainTimeout = 5 * time.Second
+	// cleanupInterval is how often idle workspaces are expired.
+	cleanupInterval = 24 * time.Hour
+)
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(log); err != nil {
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		log.Error("invalid configuration", "err", err)
+		os.Exit(2)
+	}
+	if err := run(cfg, log); err != nil {
 		log.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(cfg config, log *slog.Logger) error {
+	cfg.log(log)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	exporter, err := otelprom.New()
+	tp, err := setupTelemetry()
 	if err != nil {
 		return err
 	}
-	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter)))
-	tp := sdktrace.NewTracerProvider()
-	otel.SetTracerProvider(tp)
-	defer tp.Shutdown(context.Background())
+	defer func() { _ = tp.Shutdown(context.Background()) }()
 
 	sp, err := specs.Load()
 	if err != nil {
-		return err
+		return fmt.Errorf("load specs: %w", err)
 	}
 	seed, err := workspace.ParseBundle(fixtures.SeedV1)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse seed: %w", err)
 	}
 	if err := hardrules.SelfTest(seed.State); err != nil {
-		return err
+		return fmt.Errorf("hard-rule self-test: %w", err)
 	}
+
 	b, err := bus.Start()
 	if err != nil {
 		return err
@@ -93,15 +100,24 @@ func run(log *slog.Logger) error {
 	}
 	defer nc.Close()
 
-	local := env("GRIDRC_MODE", "local") == "local"
-	queue := jobs.New(ctx, envInt("GRIDRC_SIM_JOBS", 2))
-	deps := &workspace.Deps{
-		Specs: sp, Bus: b, Clock: clock.Wall{}, Jobs: queue,
-		SweepTimeout: time.Duration(envInt("GRIDRC_SWEEP_TIMEOUT_S", 30)) * time.Second,
+	// Jobs run under ctx, so a shutdown signal cancels them.
+	queue := jobs.New(ctx, cfg.SimJobs)
+	mgr, err := workspace.NewManager(workspace.Config{
+		Dir:       cfg.DataDir,
+		MaxStored: cfg.MaxWorkspaces,
+		IdleDays:  cfg.IdleDays,
+		MaxLoaded: cfg.MaxLoaded,
+		Local:     cfg.Local(),
+	}, &workspace.Deps{
+		Specs:        sp,
+		Bus:          b,
+		Clock:        clock.Wall{},
+		Jobs:         queue,
+		SweepTimeout: cfg.SweepTimeout,
 		Publish:      api.Publisher(nc, log),
 		// An edit that leaves experiments stale re-analyses on its own after
-		// a short pause, so bursts of edits fold into one run (brief R9).
-		AutoReanalyse: time.Duration(envInt("GRIDRC_AUTO_REANALYSE_MS", 1500)) * time.Millisecond,
+		// a short pause, so a burst of edits folds into one run.
+		AutoReanalyse: cfg.AutoReanalyse,
 		Seed: func() (*model.State, map[string]*model.Trace, error) {
 			bun, err := workspace.ParseBundle(fixtures.SeedV1)
 			if err != nil {
@@ -109,89 +125,124 @@ func run(log *slog.Logger) error {
 			}
 			return bun.State, bun.Traces, nil
 		},
-	}
-	mgr, err := workspace.NewManager(workspace.Config{
-		Dir: env("GRIDRC_DATA_DIR", "data"), MaxStored: envInt("GRIDRC_MAX_WORKSPACES", 50),
-		IdleDays:  envInt("GRIDRC_IDLE_DAYS", 30),
-		MaxLoaded: envInt("GRIDRC_MAX_LOADED", 8), Local: local,
-	}, deps)
+	})
 	if err != nil {
-		return err
+		return fmt.Errorf("open workspaces: %w", err)
 	}
-	cleanup := func() {
-		removed, err := mgr.Cleanup()
-		if err != nil {
-			log.Error("cleanup", "err", err)
-		}
-		if len(removed) > 0 {
-			log.Info("expired idle workspaces", "count", len(removed))
-		}
-	}
-	cleanup() // on boot
+	expireIdleWorkspaces(mgr, log) // before serving, so boot starts under the cap
 	go func() {
-		t := time.NewTicker(24 * time.Hour) // nightly
+		t := time.NewTicker(cleanupInterval)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				cleanup()
+				expireIdleWorkspaces(mgr, log)
 			}
 		}
 	}()
-	api.SetJobLookup(func(id string) (any, bool) { return queue.Active(id) })
+
 	// AskMe is off unless its own key is set, so a developer's general
 	// ANTHROPIC_API_KEY never starts spending on visitors' questions.
-	ask := askme.New(askme.Config{
-		APIKey:      os.Getenv("GRIDRC_ASKME_API_KEY"),
-		Model:       env("GRIDRC_ASKME_MODEL", askme.DefaultModel),
-		TokenBudget: int64(envInt("GRIDRC_ASKME_TOKENS", askme.DefaultTokenBudget)),
-		DailyBudget: int64(envInt("GRIDRC_ASKME_DAILY_TOKENS", askme.DefaultDailyBudget)),
-		RepoURL:     env("GRIDRC_ASKME_REPO_URL", "https://github.com/brett-saasless/grid-reliability-console"),
-	})
-	log.Info("askme", "enabled", ask != nil)
-	srv := api.New(api.Config{Local: local, EditsPerMinute: envInt("GRIDRC_EDITS_PER_MINUTE", 60), ImportMaxBytes: int64(envInt("GRIDRC_IMPORT_MAX_MB", 5)) << 20, AskMe: ask, TrustProxy: os.Getenv("GRIDRC_TRUST_PROXY") == "1"}, mgr, sp, nc, log)
+	ask := askme.New(cfg.AskMe)
+	srv := api.New(api.Config{
+		Local:          cfg.Local(),
+		EditsPerMinute: cfg.EditsPerMinute,
+		ImportMaxBytes: cfg.ImportMaxBytes,
+		Jobs:           queue,
+		AskMe:          ask,
+		TrustProxy:     cfg.TrustProxy,
+	}, mgr, sp, nc, log)
+
 	mux := http.NewServeMux()
 	mux.Handle("/", otelhttp.NewHandler(srv.Handler(web.Handler()), "http.server"))
-	addr := ":" + env("PORT", "8080")
-	hs := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	// Metrics live on their own loopback-only listener, never on the public
-	// mux (D4): GRIDRC_METRICS_ADDR, default 127.0.0.1:9464.
-	maddr, err := metricsAddr(env("GRIDRC_METRICS_ADDR", "127.0.0.1:9464"))
-	if err != nil {
-		return err
+	hs := &http.Server{
+		Addr:              cfg.Addr(),
+		Handler:           mux,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
-	mmux := http.NewServeMux()
-	mmux.Handle("GET /metrics", promhttp.Handler())
-	ms := &http.Server{Addr: maddr, Handler: mmux, ReadHeaderTimeout: 10 * time.Second}
+	// Shutdown does not cancel request contexts; end SSE streams explicitly.
+	hs.RegisterOnShutdown(srv.CloseStreams)
+
+	// Metrics get their own listener, bound to loopback only, so they are
+	// never served on the public port.
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("GET /metrics", promhttp.Handler())
+	ms := &http.Server{Addr: cfg.MetricsAddr, Handler: metricsMux, ReadHeaderTimeout: readHeaderTimeout}
+
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", addr, "mode", map[bool]string{true: "local", false: "hosted"}[local])
+		log.Info("listening", "addr", hs.Addr, "mode", cfg.Mode)
 		errc <- hs.ListenAndServe()
 	}()
 	go func() {
 		// A busy metrics port must not take the console down with it.
-		log.Info("metrics listening", "addr", maddr)
+		log.Info("metrics listening", "addr", ms.Addr)
 		if err := ms.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("metrics listener stopped", "addr", maddr, "err", err)
+			log.Error("metrics listener stopped", "addr", ms.Addr, "err", err)
 		}
 	}()
+
+	var serveErr error
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return err
+			serveErr = err
 		}
+		stop() // cancel jobs and the cleanup loop
 	case <-ctx.Done():
+		log.Info("shutting down")
 	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return errors.Join(serveErr, shutdown(log, hs, ms, queue))
+}
+
+// shutdown drains HTTP first, so no new jobs arrive, then waits for the
+// (already cancelled) simulation jobs. Deferred calls in run then close the
+// NATS connection and server, which the jobs publish to until they finish.
+func shutdown(log *slog.Logger, hs, ms *http.Server, queue *jobs.Queue) error {
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
+	err := hs.Shutdown(sctx)
+	if err != nil {
+		err = fmt.Errorf("http shutdown: %w", err)
+	}
 	_ = ms.Shutdown(sctx)
-	return hs.Shutdown(sctx)
+	if !queue.WaitTimeout(jobDrainTimeout) {
+		log.Warn("simulation jobs still running at exit", "waited", jobDrainTimeout.String())
+	}
+	log.Info("shutdown complete")
+	return err
+}
+
+// setupTelemetry registers the OpenTelemetry meter provider, exported in
+// Prometheus format on the metrics listener. The tracer provider has no
+// exporter yet; it gives otelhttp a real provider to record spans against.
+func setupTelemetry() (*sdktrace.TracerProvider, error) {
+	exporter, err := otelprom.New()
+	if err != nil {
+		return nil, fmt.Errorf("prometheus exporter: %w", err)
+	}
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter)))
+	tp := sdktrace.NewTracerProvider()
+	otel.SetTracerProvider(tp)
+	return tp, nil
+}
+
+// expireIdleWorkspaces deletes workspaces idle past the configured limit.
+func expireIdleWorkspaces(mgr *workspace.Manager, log *slog.Logger) {
+	removed, err := mgr.Cleanup()
+	if err != nil {
+		log.Error("expire idle workspaces", "err", err)
+	}
+	if len(removed) > 0 {
+		log.Info("expired idle workspaces", "count", len(removed))
+	}
 }
 
 // metricsAddr accepts only a loopback host, so metrics are never reachable
-// from outside the machine whatever the env var says (D4).
+// from outside the machine whatever the environment says.
 func metricsAddr(a string) (string, error) {
 	host, _, err := net.SplitHostPort(a)
 	if err != nil {

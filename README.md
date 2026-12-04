@@ -1,10 +1,12 @@
 # Grid Reliability Console
 
-A work sample of what a Staff SRE (software infrastructure) at a grid-interactive data center developer might build in the first year. It is an STPA-grounded test-tier framework with a Go chaos-twin simulator, built as a product seed. **Every company, site, utility, person and number is fictional.** The data belongs to "Fenmoor Compute (fictional)". No real equipment, protocol endpoint or utility is connected, and nothing in the app reads or calls Agent-C.
+Data centers that trade power with the grid run software that can break physical things. A late battery setpoint or stale telemetry can trip an inverter or breach a utility commitment. This console helps a site reliability team decide which of those failures are safe to chaos-test in software, which need a supervised GameDay on real equipment, and which must stay in simulation. It then runs the experiments against a deterministic simulator of the building and keeps the evidence.
 
-The app traces one chain:
+It is a work sample: what a Staff SRE at a grid-interactive data center might build in the first year. **Every company, site, utility, person and number is fictional.** The data belongs to "Fenmoor Compute (fictional)", and no real equipment, protocol endpoint or utility is connected.
 
-control structure → unsafe control action → loss scenario → human-confirmed tier → chaos-twin experiment → temporal assertion result → design change → evidence
+The app follows one chain from hazard to evidence:
+
+control structure → unsafe control action → loss scenario → human-confirmed test tier → simulator experiment → temporal assertion result → design change → evidence
 
 ## Run it
 
@@ -18,53 +20,65 @@ control structure → unsafe control action → loss scenario → human-confirme
 | Dev | `make dev` (Go API on :8080 + Vite on :5173, proxied) | http://localhost:5173 |
 | Hosted (Railway) | Deploy this repo on Railway; see [Hosted on Railway](#hosted-on-railway) | the Railway URL |
 
-Requirements: Go 1.26 and Node 24. If Go is not on PATH, `make` uses a toolchain in `.toolchain/`.
+Requirements: Go 1.26 and Node 24.
+
+Press **Start my workspace** on the landing page. Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
 
 ### Hosted on Railway
 
-`railway.json` builds the `Dockerfile`, runs one replica and health-checks `/healthz`. In the Railway dashboard:
+`railway.json` builds the `Dockerfile`, runs one replica and health-checks `/readyz`. In the Railway dashboard:
 
 1. **New project → Deploy from GitHub repo**, and pick this repository (grant Railway's GitHub app access if it is private).
 2. **Add a Volume** to the service, mounted at `/data`. Workspaces are SQLite files there; without it they vanish on every deploy.
-3. **Variables:** `GRIDRC_MODE=hosted`, `GRIDRC_DATA_DIR=/data`, `GOMEMLIMIT=300MiB`, `GRIDRC_MAX_WORKSPACES=50`, `GRIDRC_IDLE_DAYS=30`, `GRIDRC_SIM_JOBS=2`, `GRIDRC_SWEEP_TIMEOUT_S=30`, `GRIDRC_EDITS_PER_MINUTE=60`, `GRIDRC_IMPORT_MAX_MB=5`, `GRIDRC_MAX_LOADED=8`, `GRIDRC_TRUST_PROXY=1`. Railway sets `PORT` itself. For AskMe, also add `GRIDRC_ASKME_API_KEY` as a sealed variable.
+3. **Variables:** `GRIDRC_MODE=hosted`, `GRIDRC_DATA_DIR=/data`, `GOMEMLIMIT=300MiB`, `GRIDRC_TRUST_PROXY=1`. The other variables have sensible defaults (see the table below). Railway sets `PORT` itself. For AskMe, also add `GRIDRC_ASKME_API_KEY` as a sealed variable.
 4. **Settings → Networking → Generate Domain.**
 
-Keep it at **one replica**: workspaces live on one volume with in-memory state, so a second replica would split them. The memory settings assume about 512 MB; raise `GOMEMLIMIT` with a larger plan. `fly.toml` remains as an alternative host config.
-
-Press **Start my workspace** on the landing page. Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed, at an unguessable `/w/<id>` link. A fresh link acts as the SRE persona; switch personas (mock sign-in, no password) from the top bar.
+Keep it at **one replica**: workspaces live on one volume with in-memory state, so a second replica would split them. The memory settings assume about 512 MB; raise `GOMEMLIMIT` on a larger plan. `fly.toml` is an alternative host config.
 
 ### AskMe
 
 The **AskMe** button next to the persona opens a side panel that answers questions about this app and its code, using Claude Sonnet 5.5 through the Anthropic API. It is narrow on purpose:
 
-- **Scope.** It answers only from `internal/askme/knowledge.md`: the README, brief, design, implementation notes, domain pack and a one-line-per-file code map (`make askme` regenerates it; a test fails if it is stale). Off-topic questions get a pointer to the visitor's own AI assistant.
-- **No tools.** The model is given no tools, so a hijacked conversation can only produce text: it cannot call this app's API, read files or browse. The key stays on the server.
-- **Spend.** A shared budget per rolling five hours and per day (`GRIDRC_ASKME_TOKENS`, `GRIDRC_ASKME_DAILY_TOKENS`), weighted by price. Each answer books its worst-case cost before it starts, so a visitor who hangs up mid-answer still pays for it. Limits: 40 questions per hour per visitor address and per workspace, 10 new workspaces per address per hour (hosted), two answers at a time, 2,000 output tokens per answer, and size limits on every conversation, including answers the browser sends back. The docs are prompt-cached, so a repeat question pays a tenth for them.
+- **Scope.** It answers only from `internal/askme/knowledge.md`: this README, the product brief, the design, the implementation notes, the domain notes and a one-line-per-file code map. `make askme` regenerates it, and a test fails if it is stale. Off-topic questions get a pointer to the visitor's own AI assistant.
+- **No tools.** The model is given no tools, so a hijacked conversation can only produce text. It cannot call this app's API, read files or browse. The API key stays on the server.
+- **Spend.** A shared token budget per rolling five hours and per day (`GRIDRC_ASKME_TOKENS`, `GRIDRC_ASKME_DAILY_TOKENS`), weighted by price. Each answer books its worst-case cost before it starts. The budget is held in memory, so **it resets when the process restarts**; set a hard monthly limit in the Anthropic Console as the real backstop.
+- **Limits.** 40 questions per hour per visitor address and per workspace, two answers at a time, 2,000 output tokens per answer, and size limits on every conversation.
 - **Privacy.** The conversation lives in the browser panel. The server stores none of it and logs no question text.
 
-It is off unless `GRIDRC_ASKME_API_KEY` is set. A Claude subscription cannot power a public site; it needs an API key from the Anthropic Console. The default budget is an estimate: Anthropic does not publish how many tokens a subscription's five-hour window holds.
+It is off unless `GRIDRC_ASKME_API_KEY` is set. It needs an API key from the Anthropic Console; a Claude subscription cannot power a public site.
 
 ### Configuration (environment variables)
+
+Every variable is read once at startup. A malformed or out-of-range value stops the server with a message naming the variable, and the effective configuration (without secrets) is logged once.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | 8080 | HTTP port |
 | `GRIDRC_MODE` | `local` | `hosted` turns on eviction, idle expiry and rate limits |
 | `GRIDRC_DATA_DIR` | `data` | per-workspace SQLite files and `index.json` |
-| `GRIDRC_MAX_WORKSPACES` | 50 | stored workspace cap (keep-pinned ones are exempt from eviction) |
-| `GRIDRC_IDLE_DAYS` | 30 | idle workspaces are deleted after this many days; stated up front, with no advance notice (no channel to send one) |
+| `GRIDRC_MAX_WORKSPACES` | 50 | stored workspace cap (pinned ones are exempt from eviction) |
+| `GRIDRC_IDLE_DAYS` | 30 | idle workspaces are deleted after this many days; the landing page says so up front |
+| `GRIDRC_MAX_LOADED` | 8 | workspaces kept open in memory (least recently used are closed first) |
 | `GRIDRC_METRICS_ADDR` | `127.0.0.1:9464` | Prometheus `/metrics` listener; loopback addresses only, never on the public port |
 | `GRIDRC_SIM_JOBS` | 2 | simulation jobs at once across the machine |
 | `GRIDRC_SWEEP_TIMEOUT_S` | 30 | wall-clock timeout after which a sweep is marked incomplete |
+| `GRIDRC_AUTO_REANALYSE_MS` | 1500 | quiet period after an edit before stale results are re-analysed automatically; `0` turns it off |
 | `GRIDRC_EDITS_PER_MINUTE` | 60 | per-workspace write limit (hosted only) |
+| `GRIDRC_IMPORT_MAX_MB` | 5 | import size cap |
+| `GRIDRC_TRUST_PROXY` | false | read the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Railway or Fly |
 | `GRIDRC_ASKME_API_KEY` | unset | Anthropic API key for AskMe; unset means AskMe is off and its button is hidden. Set it as a secret, never in a committed file |
 | `GRIDRC_ASKME_MODEL` | `claude-sonnet-5-5` | model AskMe calls |
 | `GRIDRC_ASKME_TOKENS` | 500000 | AskMe's budget per rolling five hours, shared by all visitors, in input-token equivalents (output counts 5x, cache writes 1.25x, cache reads 0.1x); about $1 at Sonnet 5.5 prices |
-| `GRIDRC_ASKME_DAILY_TOKENS` | 1000000 | the same, per rolling day (about $2; so at most about $60 a month) |
-| `GRIDRC_TRUST_PROXY` | unset | `1` reads the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Railway or Fly |
+| `GRIDRC_ASKME_DAILY_TOKENS` | 1000000 | the same, per rolling day (about $2) |
 | `GRIDRC_ASKME_REPO_URL` | the public GitHub repo | where AskMe's file links point |
-| `GRIDRC_IMPORT_MAX_MB` | 5 | import size cap |
-| `GRIDRC_MAX_LOADED` | 8 | workspaces kept open in memory (LRU) |
+
+### Operations
+
+- `GET /healthz` is liveness: the process is up.
+- `GET /readyz` is readiness: the NATS bus is connected and the data directory is writable. It answers 503 with the reason otherwise.
+- Every request gets an `X-Request-ID` (an incoming well-formed one is kept) and one structured log line with method, route pattern, status, size and duration. Route patterns are logged instead of paths, so workspace links stay out of the logs.
+- A 500 response never carries internal error text; it quotes the request ID, and the detail is in the log line with that ID.
+- On SIGTERM the server stops accepting requests, closes live-update streams, waits for running simulation jobs, then stops the bus.
 
 ## Architecture
 
@@ -72,66 +86,81 @@ One Go binary (`cmd/server`) holds the API, the simulator, the assertion evaluat
 
 | Package | Role |
 |---|---|
-| `internal/sim` | Chaos-twin simulator of one fictional building: load, BESS (SoC and a lumped thermal model), ramp-limited PCS with grid-forming ride-through, EMS, Modbus-like telemetry bridge, dispatch gateway, owned services. It runs on a virtual clock that steps 1 ms around disturbances and 100 ms elsewhere, and is deterministic per seed. It holds the 14 fault kinds, the sweeps (≤ 200 runs, realistic limits) and replay of recorded traces. |
-| `internal/bus` | Real NATS server in-process with `DontListen`, core NATS only. Setpoints, acks and telemetry travel over it in lockstep with the virtual clock, on per-workspace, per-run subjects. |
-| `internal/assert` | Temporal assertions: trigger → within delay bound → response holds for T. They use sample-and-hold semantics, return inconclusive (never pass) when a hold window runs past the trace end, and each has known-good and known-bad self-tests. |
-| `internal/tiers` | Rules propose software chaos, GameDay or simulation-only with reasons. A human confirms. The R10 hard rules (thermal runaway, OT zone) and the controls/EE role rule are enforced here. |
-| `internal/designofrecord` | Versioned design of record: re-validation against stored traces (NRMSE tolerance), the R23/R64 fidelity gate, gated promotion and the head-moved refusal. |
-| `internal/recompute` | Derives proposals, stale flags (by dependency content hashes), hazard and UCA coverage, scorecards, budgets and deploy-safety state, plus the per-edit change list. |
-| `internal/workspace` | The domain layer every write goes through (UI, API, import). It covers edit rights by persona, CUE validation, invariants, SQLite persistence, audit, import/export (JSON, CSV, COMTRADE), presets, reset and the workspace manager (caps, pins, expiry, LRU). |
+| `internal/sim` | Simulator of one fictional building: load, battery (state of charge and a lumped thermal model), a ramp-limited power conversion system with grid-forming ride-through, the energy management system, a Modbus-like telemetry bridge, the dispatch gateway and the services the SRE team owns. It runs on a virtual clock that steps 1 ms around disturbances and 100 ms elsewhere, and is deterministic per seed. It also holds the 14 fault kinds, parameter sweeps (at most 200 runs) and replay of recorded traces. |
+| `internal/bus` | A real NATS server in-process with no network listener, core NATS only. Setpoints, acks and telemetry travel over it in lockstep with the virtual clock, on per-workspace, per-run subjects. |
+| `internal/assert` | Temporal assertions: trigger → within a delay bound → the response holds for a duration. They use sample-and-hold semantics and return inconclusive (never pass) when a hold window runs past the end of the trace. Each has known-good and known-bad self-test traces. |
+| `internal/tiers` | Rules propose software chaos, GameDay or simulation-only, with reasons. A human confirms with a written rationale. The hard safety rules (thermal runaway, the OT network zone) and the rule that only a controls or electrical engineer confirms safety-relevant tiers are enforced here. |
+| `internal/designofrecord` | The versioned design of record: re-validation against stored traces (normalised RMS error tolerance), the fidelity gate on what counts as evidence, gated promotion, and refusal when the head version moved under you. |
+| `internal/recompute` | Derives tier proposals, stale flags (from content hashes of each result's inputs), hazard and UCA coverage, scorecards, error budgets and deploy-safety state, plus the list of what each edit changed. |
+| `internal/workspace` | The domain layer every write goes through (UI, API and import): edit rights by persona, CUE validation, invariants, SQLite persistence, audit, import and export (JSON, CSV, COMTRADE), presets, reset, and the workspace manager (caps, pins, expiry, LRU). |
+| `internal/api`, `cmd/server` | HTTP routing, request IDs and logging, rate limits, server-sent events, configuration and graceful shutdown. |
 | `internal/slo`, `internal/evidence`, `internal/deploysafety` | Burn-rate math and OpenSLO/Prometheus export; the evidence ledger and COMTRADE; the deploy-safety policy. |
-| `specs/*.cue` | Parameters (unit, range, source), entity schemas, the SLO schema, burn-rate alert pairs and hard rules. They are loaded at boot and every edit is unified against them. |
-| `internal/seedgen`, `cmd/seedgen` | Builds `fixtures/seed/seed.v1.json`. It generates the "recorded" traces with an analytic model independent of the twin, then drives the real domain operations: runs, a promotion, a direct edit, tier confirmations, re-analyse. |
-| `web/` | React + TypeScript (Vite), with plain CSS tokens, IBM Plex Sans and Mono, light and dark modes, and SVG graphs with keyboard navigation. SSE updates highlight what each edit changed. |
+| `specs/*.cue` | Parameters (unit, range, source), entity schemas, the SLO schema, burn-rate alert pairs and the hard rules. They are loaded at boot, and every edit is unified against them. |
+| `internal/seedgen`, `cmd/seedgen` | Builds `fixtures/seed/seed.v1.json`. It generates the "recorded" traces with an analytic model independent of the simulator, then drives the real domain operations: runs, a promotion, a direct edit, tier confirmations and a re-analyse. |
+| `web/` | React + TypeScript (Vite), plain CSS tokens, light and dark modes, and SVG graphs with keyboard navigation. Server-sent events highlight what each edit changed. |
 
-## Decisions on the brief's open gaps
+## Design choices and tradeoffs
 
-- **G1, zero denominators.** A ratio metric with nothing to count shows "no data" and no verdict, never 0 % or 100 %.
-- **G2, tolerance.** A version reproduces a trace when the normalised RMS error of the compared channel is ≤ 5 % of the recorded range. The tolerance is a design-of-record parameter (`validation.reproductionTolerancePercent`).
-- **G3, realistic limits.** Residual voltage is 0–0.9 pu, voltage step ±0.1 pu, durations 1 ms–1 h, offsets 0–4 h, SoC bias ±20 %, delays 0–2 h, and DR duration 1–4 h (`sim.SweepLimits`, also in the UI).
-- **G4, what to cut.** Nothing in the hero was cut. The support modules are lighter: CAST postmortems are edited as structured JSON, and COMTRADE import covers analog channels only.
-- **G5, sweep timeout.** 30 s wall clock (`GRIDRC_SWEEP_TIMEOUT_S`). On timeout the sweep is marked incomplete and its partial runs are discarded.
-- **G6, all 50 pinned.** New workspace creation is refused with `R61.capacity`, naming the fix (unpin one).
-- **G7, self-test failure.** An assertion edit whose known-good trace does not pass, or whose known-bad trace does not fail, is refused with `R21.self-test`.
-- **G8, stale explanations.** Each UCA, loss scenario and experiment has a `staleNote`, editable on the Traceability page. Re-analyse fills it automatically when a tier proposal moved since confirmation.
+- **One binary, not services.** The whole thing fits in one small machine (about 77 MiB peak with five busy workspaces in a 512 MB container). The cost is that it runs as **one replica**: workspace state is per process and per volume. Scaling out would mean moving workspace ownership behind a router or into a shared store, which a demo doesn't need.
+- **Real NATS, on a virtual clock.** Fault injection is about timing: late acks, dropped messages, stale polls. Running a real NATS server in lockstep with the simulator's clock means those timeouts and retries are measured in virtual time, so the same seed gives the same trace every run, and the messaging code is the same shape as production code. Plain Go channels would have been simpler and would have proven less.
+- **SQLite per workspace.** Each visitor gets an isolated copy that resets cheaply and exports as one file. The pure-Go driver keeps the build free of cgo. The cost is no cross-workspace queries, which nothing here needs.
+- **CUE for specs.** One language gives the schemas, the validation of every edit with line-numbered errors, and the OpenSLO and Prometheus export. User-edited CUE is compiled in a sandbox with a deadline, because CUE evaluation can be made arbitrarily expensive.
+- **Server-sent events, not WebSockets.** Every update flows server to client, so SSE is the simpler fit.
+- **Humans confirm tiers.** The rules only propose a test tier. A named person confirms it with a written reason, and safety-relevant tiers need a controls or electrical engineer. Before confirming, the UI previews which scorecard numbers the decision will move.
+- **Refusals name their rule.** A refused action returns the code of the rule that refused it (for example `hard.thermal-runaway`) and the fix. The codes are typed constants in `internal/refusal`, each with a kind that sets the HTTP status, and they are kept stable because the UI, tests and exports depend on them.
+
+## Edge cases, decided
+
+- **Zero denominators.** A ratio metric with nothing to count shows "no data" and no verdict, never 0 % or 100 %.
+- **Reproduction tolerance.** A design version reproduces a recorded trace when the normalised RMS error of the compared channel is at most 5 % of the recorded range (`validation.reproductionTolerancePercent`).
+- **Realistic fault limits.** Residual voltage 0–0.9 pu, voltage step ±0.1 pu, durations 1 ms–1 h, offsets 0–4 h, SoC bias ±20 %, delays 0–2 h, demand-response duration 1–4 h (`sim.SweepLimits`, also shown in the UI).
+- **Sweep timeout.** 30 s of wall clock. On timeout the sweep is marked incomplete and its partial runs are discarded.
+- **Every workspace pinned.** Creating a new one is refused with a message naming the fix (unpin one).
+- **A failing self-test.** An assertion edit whose known-good trace doesn't pass, or whose known-bad trace doesn't fail, is refused.
+- **Stale explanations.** Each UCA, loss scenario and experiment carries a note on why it went stale, editable on the Traceability page and filled in automatically when a tier proposal moved after confirmation.
+- **Scope.** Postmortems are edited as structured JSON, and COMTRADE import covers analog channels only.
 
 ## Verification
 
 ```bash
 make test   # go vet, go test -race ./..., tsc, vitest
-make e2e    # Playwright against the real binary: hazard walk, edit→recompute, refusals, roles, reset, axe WCAG 2.2 AA (light + dark)
+make lint   # gofmt and go mod tidy leave no diff
+make e2e    # Playwright against the real binary, including axe WCAG 2.2 AA scans in light and dark mode
 ```
+
+CI (`.github/workflows/ci.yml`) runs gofmt, the tidy check, vet, staticcheck, `go test -race`, the web build and vitest on every push.
 
 What the tests cover:
 
-- **Assertion evaluator.**
-  - Boundary cases exactly at the delay bound and the hold time.
-  - A property test against a brute-force millisecond reference.
-  - Self-tests.
+- **Assertion evaluator.** Boundary cases exactly at the delay bound and the hold time, a property test against a brute-force millisecond reference, and the self-tests.
 - **Simulator.**
   - Determinism per seed, and concurrent runs isolated on the bus.
-  - The canonical 0.5 pu / 150 ms dip rides through and an 800 ms dip trips.
-  - Stale telemetry breaches the floor without the freshness check.
+  - A 0.5 pu, 150 ms voltage dip rides through, and an 800 ms dip trips.
+  - Stale telemetry breaches the state-of-charge floor without the freshness check.
   - A late setpoint discharges after the window unless expired setpoints are rejected.
-  - The sweep cap, timeout and limits.
-  - No NATS listener.
+  - The sweep cap, timeout and limits, and that the bus has no network listener.
 - **Domain layer.**
-  - The seed lands on the R60 shape.
-  - Edit → recompute in under 2 s, and stale → re-analyse back to 0 stale in under 60 s.
-  - Safety-rule edits wait for controls/EE.
-  - Hard rules hold through edits, clearing flags and import.
-  - The promotion gate: hand-entered evidence never counts, imported records need confirmation, head moved means re-run.
-  - Edit rights, SLO CUE refusals with line numbers, and deploy-safety holds.
-  - Workspace isolation, persistence, export/import round trip, atomic multi-row import refusal, and reset.
-  - Capacity, eviction and expiry.
-  - COMTRADE import.
-- **API.**
-  - Server-side refusals for controls the UI hides.
-  - The rate limit (429), the import size cap, and SSE change events.
+  - Edit → recompute in under 2 s, and stale → re-analyse back to zero stale in under 60 s.
+  - Safety-rule edits wait for a controls engineer, and hard rules hold through edits, cleared flags and import.
+  - The promotion gate: hand-entered evidence never counts, imported records need confirmation, and a moved head means re-run.
+  - Edit rights, CUE refusals with line numbers, deploy-safety holds, isolation, persistence, export/import round trip, atomic import refusal, reset, capacity, eviction, expiry and COMTRADE import.
+- **API and server.** Server-side refusals for controls the UI hides, the rate limit (429), the import size cap, SSE change events, readiness, request IDs, limiter eviction and configuration parsing.
 - **Seed integrity.** The committed fixture equals a fresh deterministic regeneration, references resolve, and every seeded number carries a source.
 
-The memory check was 5 active hosted workspaces, each re-analysing through the 2-job queue, in a 512 MB container: about 77 MiB peak.
+## How this was built
+
+I built this with AI assistance, and I want to be plain about how.
+
+- **My part.** I chose the problem from the Verrus Staff SRE posting and my reading of grid-interactive operations, wrote and refined the product brief, and made the product and design decisions: the tier model, the human-confirmation rule, the personas, the edge cases above, what to cut, and the visual redesign after usability feedback.
+- **The AI's part.** Most of the code was written by Claude (Anthropic) through a staged agent pipeline: product brief, design, implementation, then QA against the brief.
+- **Checking it.** Every change had to pass the full test suite, including the race detector and accessibility scans. Independent review passes, each instructed to act as a skeptical staff engineer, covered security, readability and Go and React idioms, and their findings were fixed before release.
+
+The design documents are in `docs/product/`. The identifiers in them (R10, R62 and so on) are the brief's requirement numbers.
 
 ## Layout
 
-`cmd/` binaries · `internal/` domain packages · `specs/` CUE · `fixtures/seed/` seed bundle (edit only through `make seed` or in-app export) · `exports/` generated OpenSLO and Prometheus files (regenerate, never hand-edit) · `web/` frontend · `docs/` build-time inputs, not shipped in the image.
+`cmd/` binaries · `internal/` domain packages · `specs/` CUE · `fixtures/seed/` seed bundle (edit only through `make seed` or in-app export) · `exports/` generated OpenSLO and Prometheus files (regenerate, never hand-edit) · `web/` frontend · `docs/` design inputs, not shipped in the image.
+
+## License
+
+MIT. See `LICENSE`.

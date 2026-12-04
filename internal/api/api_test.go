@@ -17,6 +17,7 @@ import (
 	"gridrc/internal/clock"
 	"gridrc/internal/jobs"
 	"gridrc/internal/model"
+	"gridrc/internal/refusal"
 	"gridrc/internal/workspace"
 	"gridrc/specs"
 )
@@ -79,25 +80,25 @@ func do(t *testing.T, method, url, persona, body string) (int, map[string]any) {
 	return res.StatusCode, m
 }
 
-func rule(m map[string]any) string {
+func rule(m map[string]any) refusal.Code {
 	r, _ := m["refusal"].(map[string]any)
 	s, _ := r["ruleId"].(string)
-	return s
+	return refusal.Code(s)
 }
 
 func TestAPIRefusesWhatTheUIHides(t *testing.T) {
 	srv, id := setup(t, true)
 	w := srv.URL + "/api/w/" + id
 	code, m := do(t, "PATCH", w+"/entities/hazard/H-1", "P-5", `{"title":"x"}`)
-	if code != 422 || rule(m) != "R63.edit-rights" {
+	if code != 403 || rule(m) != refusal.EditRights {
 		t.Fatalf("compliance edit: %d %v", code, m)
 	}
 	code, m = do(t, "POST", w+"/scenarios/LS-3/tier", "P-2", `{"tier":"gameday"}`)
-	if code != 422 || rule(m) != "R62.controls-ee" {
+	if code != 403 || rule(m) != refusal.ConfirmControlsEE {
 		t.Fatalf("infra confirm: %d %v", code, m)
 	}
 	code, m = do(t, "PATCH", w+"/entities/rollout/RO-1", "P-1", `{"status":"in-progress"}`)
-	if code != 422 || rule(m) != "R29.use-start" {
+	if code != 422 || rule(m) != refusal.RolloutStatus {
 		t.Fatalf("rollout bypass: %d %v", code, m)
 	}
 	code, _ = do(t, "GET", srv.URL+"/api/w/notaworkspace/state", "", "")
@@ -110,7 +111,7 @@ func TestHostedLimits(t *testing.T) {
 	srv, id := setup(t, false)
 	w := srv.URL + "/api/w/" + id
 	code, m := do(t, "POST", w+"/import", "P-1", strings.Repeat("x", 2048))
-	if code != 422 || rule(m) != "R61.import-size" {
+	if code != 413 || rule(m) != refusal.ImportSize {
 		t.Fatalf("import cap: %d %v", code, m)
 	}
 	for i := 0; i < 2; i++ {
@@ -119,7 +120,7 @@ func TestHostedLimits(t *testing.T) {
 		}
 	}
 	code, m = do(t, "PATCH", w+"/entities/hazard/H-1", "P-1", `{"title":"over"}`)
-	if code != 429 || rule(m) != "R61.rate-limit" {
+	if code != 429 || rule(m) != refusal.RateLimitEdits {
 		t.Fatalf("rate limit: %d %v", code, m)
 	}
 }

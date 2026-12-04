@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,8 +21,9 @@ import (
 	"gridrc/internal/recompute"
 )
 
-// store is one workspace's SQLite file (brief R50). Every collection in
-// State is stored row by row; only rows whose content changed are written.
+// store is one workspace's SQLite file. Every slice field of model.State is
+// stored as a collection, one row per element, and save writes only the rows
+// whose content changed since the last save or load.
 type store struct {
 	db     *sql.DB
 	path   string
@@ -57,6 +59,8 @@ type row struct {
 	body           []byte
 }
 
+// rowID returns the identity of one collection element: its ID field, or
+// for versions and audit entries, which have none, Version or Seq.
 func rowID(v reflect.Value) string {
 	e := v.Elem()
 	if f := e.FieldByName("ID"); f.IsValid() {
@@ -71,18 +75,20 @@ func rowID(v reflect.Value) string {
 	panic("row without identity: " + e.Type().Name())
 }
 
+// collections flattens every slice field of s into rows, keyed by the
+// field's JSON name, with each element's position kept in ord.
 func collections(s *model.State) ([]row, error) {
 	var out []row
 	v := reflect.ValueOf(s).Elem()
 	t := v.Type()
-	for i := 0; i < t.NumField(); i++ {
+	for i := range t.NumField() {
 		f := t.Field(i)
 		if f.Type.Kind() != reflect.Slice {
 			continue
 		}
 		name := strings.Split(f.Tag.Get("json"), ",")[0]
 		sl := v.Field(i)
-		for j := 0; j < sl.Len(); j++ {
+		for j := range sl.Len() {
 			b, err := json.Marshal(sl.Index(j).Interface())
 			if err != nil {
 				return nil, fmt.Errorf("encode %s: %w", name, err)
@@ -177,7 +183,11 @@ func (st *store) load(ctx context.Context) (*model.State, map[string]*model.Trac
 	if err := st.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schemaVersion'`).Scan(&sv); err != nil {
 		return nil, nil, fmt.Errorf("read schema version: %w", err)
 	}
-	s.SchemaVersion, _ = strconv.Atoi(sv)
+	schemaVersion, err := strconv.Atoi(sv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse schema version %q: %w", sv, err)
+	}
+	s.SchemaVersion = schemaVersion
 	rs, err := st.db.QueryContext(ctx, `SELECT collection, id, ord, body FROM rows ORDER BY collection, ord`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read rows: %w", err)
@@ -236,26 +246,27 @@ func (st *store) load(ctx context.Context) (*model.State, map[string]*model.Trac
 	return s, traces, tr.Err()
 }
 
-// writeFresh atomically replaces the database file at path with state s
-// (reset to seed replaces the workspace database atomically, Q1-EN-06).
+// writeFresh atomically replaces the database file at path with state s: it
+// writes a complete database beside it, then renames it into place. Callers
+// close any open store on path first.
 func writeFresh(ctx context.Context, path string, s *model.State, traces map[string]*model.Trace) error {
 	tmp := path + ".tmp"
-	_ = os.Remove(tmp)
+	_ = os.Remove(tmp) // a leftover from an interrupted write; absent is fine
 	st, err := openStore(tmp)
 	if err != nil {
 		return err
 	}
 	if err := st.save(ctx, s, traces); err != nil {
-		st.close()
-		return err
+		return errors.Join(err, st.close())
 	}
 	if _, err := st.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		st.close()
-		return fmt.Errorf("checkpoint: %w", err)
+		return errors.Join(fmt.Errorf("checkpoint: %w", err), st.close())
 	}
 	if err := st.close(); err != nil {
 		return fmt.Errorf("close: %w", err)
 	}
+	// The checkpoint folded the WAL into tmp, so stale WAL and shared-memory
+	// files must not sit beside the renamed database. Missing ones are fine.
 	_ = os.Remove(path + "-wal")
 	_ = os.Remove(path + "-shm")
 	_ = os.Remove(tmp + "-wal")

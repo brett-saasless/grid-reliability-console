@@ -1,15 +1,19 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,14 +22,21 @@ import (
 	"gridrc/internal/refusal"
 )
 
-// Config holds the workspace caps (brief R61). Local mode has no eviction
-// and no rate limits.
+// Config holds where workspaces are stored and the caps on them.
 type Config struct {
-	Dir       string
+	// Dir holds one SQLite file per workspace plus index.json.
+	Dir string
+	// MaxStored is how many workspaces may exist on disk. Creating one past
+	// the cap evicts the least recently used unpinned workspace.
 	MaxStored int
-	IdleDays  int
+	// IdleDays is how long an unpinned workspace may go unopened before
+	// Cleanup removes it.
+	IdleDays int
+	// MaxLoaded is how many workspaces are kept open in memory at once.
 	MaxLoaded int
-	Local     bool
+	// Local marks a single-user install: no eviction, no expiry and no
+	// rate limits.
+	Local bool
 }
 
 // Info is the manager's record of one stored workspace.
@@ -49,6 +60,11 @@ type Manager struct {
 
 const dayMs = 86_400_000
 
+// accessWriteIntervalMs limits how often Get rewrites index.json just to
+// record a workspace's last access time.
+const accessWriteIntervalMs = 60_000
+
+// idPattern matches the ids newID makes: 16 random bytes, base32, lower case.
 var idPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
 
 // NewManager loads the workspace index from disk.
@@ -62,7 +78,7 @@ func NewManager(cfg Config, deps *Deps) (*Manager, error) {
 		if err := json.Unmarshal(b, &m.index); err != nil {
 			return nil, fmt.Errorf("index.json: %w", err)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("index.json: %w", err)
 	}
 	return m, nil
@@ -91,7 +107,8 @@ func newID() (string, error) {
 func (m *Manager) path(id string) string { return filepath.Join(m.cfg.Dir, id+".db") }
 
 // Create seeds a new workspace. It is only ever called by an explicit
-// "start my workspace" POST, never by opening a link (brief R61).
+// "start my workspace" POST, never by opening a link, so crawlers and
+// link previews cannot fill the disk.
 func (m *Manager) Create(ctx context.Context) (*Workspace, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -121,7 +138,7 @@ func (m *Manager) Create(ctx context.Context) (*Workspace, error) {
 }
 
 // evictOneLocked removes the least-recently-used unpinned workspace. When
-// every stored workspace is pinned, creation is refused (gap G6).
+// every stored workspace is pinned, creation is refused.
 func (m *Manager) evictOneLocked() error {
 	var cands []*Info
 	for _, in := range m.index {
@@ -130,17 +147,22 @@ func (m *Manager) evictOneLocked() error {
 		}
 	}
 	if len(cands) == 0 {
-		return refusal.Newf("R61.capacity", "unpin a workspace (remove its keep pin) or try again after one expires",
+		return refusal.Newf(refusal.WorkspaceCapacity, "unpin a workspace (remove its keep pin) or try again after one expires",
 			"all %d stored workspaces are pinned to keep, so no new workspace can be created", m.cfg.MaxStored)
 	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].LastAccessMs < cands[j].LastAccessMs })
+	slices.SortFunc(cands, func(a, b *Info) int { return cmp.Compare(a.LastAccessMs, b.LastAccessMs) })
 	return m.removeLocked(cands[0].ID)
 }
 
+// removeLocked deletes a workspace's files and index entry. A handler still
+// holding the *Workspace sees it as deleted and refuses to write.
 func (m *Manager) removeLocked(id string) error {
 	if w, ok := m.loaded[id]; ok {
 		w.mu.Lock()
-		_ = w.st.close()
+		w.stopAutoReanalyseLocked()
+		if err := w.st.close(); err != nil {
+			slog.Warn("workspace: close before delete", "workspace", id, "err", err)
+		}
 		w.deleted = true
 		w.mu.Unlock()
 		delete(m.loaded, id)
@@ -152,7 +174,7 @@ func (m *Manager) removeLocked(id string) error {
 		}
 	}
 	for _, suf := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(m.path(id) + suf); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(m.path(id) + suf); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", id, err)
 		}
 	}
@@ -171,17 +193,15 @@ func (m *Manager) openLocked(ctx context.Context, id string) (*Workspace, error)
 	}
 	s, traces, err := st.load(ctx)
 	if err != nil {
-		st.close()
-		return nil, fmt.Errorf("load workspace %s: %w", id, err)
+		return nil, errors.Join(fmt.Errorf("load workspace %s: %w", id, err), st.close())
 	}
-	model.NormalizePersonaNames(s) // older files may hold typed names (D2); saved on the next write
+	model.NormalizePersonaNames(s) // older files may hold typed persona names; the fix is saved on the next write
 	w := &Workspace{ID: id, deps: m.deps, path: m.path(id), st: st, state: s, traces: traces, rep: &repCache{m: map[string]*model.Trace{}}}
-	// Opening recomputes too, so it counts against the global cap (D12); it
-	// waits rather than refuses, since a refused open is a refused page load.
+	// Opening recomputes too, so it counts against the global cap. It waits
+	// rather than refuses, since a refused open is a refused page load.
 	release, err := acquireRecompute(jobWrite(ctx))
 	if err != nil {
-		st.close()
-		return nil, err
+		return nil, errors.Join(err, st.close())
 	}
 	w.derived = recompute.Derive(s, m.deps.Specs, w.traceSource())
 	release()
@@ -194,7 +214,10 @@ func (m *Manager) openLocked(ctx context.Context, id string) (*Workspace, error)
 				break
 			}
 			ow.mu.Lock()
-			_ = ow.st.close()
+			ow.stopAutoReanalyseLocked()
+			if err := ow.st.close(); err != nil {
+				slog.Warn("workspace: close on unload", "workspace", old, "err", err)
+			}
 			ow.mu.Unlock()
 			delete(m.loaded, old)
 		}
@@ -216,16 +239,16 @@ func (m *Manager) touchLRU(id string) {
 // Get opens an existing workspace and records the access.
 func (m *Manager) Get(ctx context.Context, id string) (*Workspace, error) {
 	if !idPattern.MatchString(id) {
-		return nil, refusal.New("R53.workspace", "this workspace link is not valid", "start a new workspace from the landing page")
+		return nil, refusal.New(refusal.WorkspaceNotFound, "this workspace link is not valid", "start a new workspace from the landing page")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	in, ok := m.index[id]
 	if !ok {
-		return nil, refusal.New("R53.workspace", "this workspace does not exist or has expired", "start a new workspace from the landing page")
+		return nil, refusal.New(refusal.WorkspaceNotFound, "this workspace does not exist or has expired", "start a new workspace from the landing page")
 	}
 	now := m.deps.Clock.NowMs()
-	if now-in.LastAccessMs > 60_000 {
+	if now-in.LastAccessMs > accessWriteIntervalMs {
 		in.LastAccessMs = now
 		if err := m.saveIndex(); err != nil {
 			return nil, err
@@ -244,8 +267,8 @@ func (m *Manager) Info(id string) (Info, bool) {
 	}
 	out := *in
 	if !m.cfg.Local && !in.Pinned {
-		// No advance notice: there is no channel to deliver one (D11). The
-		// 30-day rule is stated up front on the landing page and header.
+		// There is no advance notice of expiry, because there is no channel to
+		// deliver one. The idle rule is stated up front on the landing page.
 		out.ExpiresAtMs = in.LastAccessMs + int64(m.cfg.IdleDays)*dayMs
 	}
 	return out, true
@@ -257,7 +280,7 @@ func (m *Manager) SetPinned(id string, pinned bool) error {
 	defer m.mu.Unlock()
 	in, ok := m.index[id]
 	if !ok {
-		return refusal.New("R53.workspace", "this workspace does not exist", "start a new workspace")
+		return refusal.New(refusal.WorkspaceNotFound, "this workspace does not exist", "start a new workspace")
 	}
 	in.Pinned = pinned
 	return m.saveIndex()
@@ -285,24 +308,24 @@ func (m *Manager) Cleanup() ([]string, error) {
 		}
 		removed = append(removed, id)
 	}
-	sort.Strings(removed)
+	slices.Sort(removed)
 	return removed, nil
 }
 
 // Delete removes a workspace immediately: its SQLite file, and with it the
-// audit trail (D19). It needs the workspace right, like reset, and waits for
-// no job: a workspace with a job running is refused until the job ends.
+// audit trail. It needs the workspace right, like reset, and waits for no
+// job: a workspace with a job running is refused until the job ends.
 func (m *Manager) Delete(id string, p *model.Persona) error {
 	if err := checkRight(p, model.AreaWorkspace, "delete"); err != nil {
 		return err
 	}
 	if _, busy := m.deps.Jobs.Active(id); busy {
-		return refusal.New("R61.delete-busy", "a simulation job is running in this workspace", "wait for the job to finish, then delete")
+		return refusal.New(refusal.WorkspaceDeleteBusy, "a simulation job is running in this workspace", "wait for the job to finish, then delete")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.index[id]; !ok {
-		return refusal.New("R53.workspace", "this workspace does not exist", "start a new workspace")
+		return refusal.New(refusal.WorkspaceNotFound, "this workspace does not exist", "start a new workspace")
 	}
 	return m.removeLocked(id)
 }
@@ -314,5 +337,5 @@ func (m *Manager) Count() int {
 	return len(m.index)
 }
 
-// Config returns the manager's configuration.
+// Config returns the limits the manager was created with.
 func (m *Manager) Config() Config { return m.cfg }

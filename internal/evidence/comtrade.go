@@ -1,37 +1,47 @@
 package evidence
 
 import (
-	"bytes"
 	"encoding/csv"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"gridrc/internal/model"
 )
 
+// COMTRADE .cfg constants for the files this package writes.
+const (
+	// comtradeRawSpan is the raw-integer span each analog channel's range is
+	// scaled onto, inside the ±99999 limits the .cfg declares.
+	comtradeRawSpan = 60000
+	// comtradeMinScale stands in for a zero scale on a constant channel.
+	comtradeMinScale = 1e-6
+	// lineFrequencyHz is the nominal power-system frequency of the fictional
+	// (North American) site.
+	lineFrequencyHz = 60
+)
+
 // COMTRADE writes a trace as IEEE C37.111-2013 ASCII (.cfg and .dat), the
-// way fault-recorder data is exchanged (brief R28, Q1-EN-06). Analog
+// way fault-recorder data is exchanged. Analog
 // channels are stored as scaled integers: value = a*raw + b. Timestamps in
-// the .dat are microseconds since the first sample.
+// the .dat are microseconds since the first sample. An empty trace yields a
+// .cfg with zero samples and an empty .dat.
 func COMTRADE(t *model.Trace, station string, startUTC string) (cfg, dat string) {
-	chs := make([]string, 0, len(t.Channels))
-	for c := range t.Channels {
-		chs = append(chs, c)
-	}
-	sort.Strings(chs)
+	chs := slices.Sorted(maps.Keys(t.Channels))
 	type scale struct{ a, b float64 }
 	sc := make([]scale, len(chs))
 	for i, c := range chs {
-		lo, hi := math.Inf(1), math.Inf(-1)
-		for _, v := range t.Channels[c] {
-			lo, hi = math.Min(lo, v), math.Max(hi, v)
+		lo, hi := 0.0, 0.0
+		if vs := t.Channels[c]; len(vs) > 0 {
+			lo, hi = slices.Min(vs), slices.Max(vs)
 		}
-		a := (hi - lo) / 60000
+		a := (hi - lo) / comtradeRawSpan
 		if a == 0 {
-			a = 1e-6
+			a = comtradeMinScale
 		}
 		sc[i] = scale{a: a, b: (hi + lo) / 2}
 	}
@@ -41,10 +51,13 @@ func COMTRADE(t *model.Trace, station string, startUTC string) (cfg, dat string)
 	for i, c := range chs {
 		fmt.Fprintf(&cb, "%d,%s,,,%s,%.9g,%.9g,0,-99999,99999,1,1,P\r\n", i+1, c, t.Units[c], sc[i].a, sc[i].b)
 	}
-	cb.WriteString("60\r\n0\r\n0,")
+	fmt.Fprintf(&cb, "%d\r\n0\r\n0,", lineFrequencyHz)
 	fmt.Fprintf(&cb, "%d\r\n", t.Len())
 	fmt.Fprintf(&cb, "%s\r\n%s\r\nASCII\r\n1\r\n0,0\r\n0,0\r\n", startUTC, startUTC)
 	var db strings.Builder
+	if t.Len() == 0 {
+		return cb.String(), ""
+	}
 	t0 := t.T[0]
 	for i, ms := range t.T {
 		fmt.Fprintf(&db, "%d,%d", i+1, (ms-t0)*1000)
@@ -77,7 +90,7 @@ func ParseCOMTRADE(cfg, dat string) (*model.Trace, error) {
 	}
 	chans := make([]ch, na)
 	units := map[string]string{}
-	for i := 0; i < na; i++ {
+	for i := range na {
 		f := strings.Split(lines[2+i], ",")
 		if len(f) < 7 {
 			return nil, fmt.Errorf("cfg channel %d: too few fields", i+1)
@@ -85,7 +98,7 @@ func ParseCOMTRADE(cfg, dat string) (*model.Trace, error) {
 		a, err1 := strconv.ParseFloat(strings.TrimSpace(f[5]), 64)
 		b, err2 := strconv.ParseFloat(strings.TrimSpace(f[6]), 64)
 		if err1 != nil || err2 != nil {
-			return nil, fmt.Errorf("cfg channel %d: bad scale", i+1)
+			return nil, fmt.Errorf("cfg channel %d: bad scale: %w", i+1, errors.Join(err1, err2))
 		}
 		unit := strings.TrimSpace(f[4])
 		if unit == "" {
@@ -102,13 +115,13 @@ func ParseCOMTRADE(cfg, dat string) (*model.Trace, error) {
 		}
 		us, err := strconv.ParseInt(strings.TrimSpace(f[1]), 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("dat line %d: bad timestamp", n+1)
+			return nil, fmt.Errorf("dat line %d: bad timestamp: %w", n+1, err)
 		}
 		vals := map[string]float64{}
 		for i, c := range chans {
 			raw, err := strconv.ParseFloat(strings.TrimSpace(f[2+i]), 64)
 			if err != nil {
-				return nil, fmt.Errorf("dat line %d channel %s: bad value", n+1, c.name)
+				return nil, fmt.Errorf("dat line %d channel %s: bad value: %w", n+1, c.name, err)
 			}
 			vals[c.name] = c.a*raw + c.b
 		}
@@ -119,9 +132,9 @@ func ParseCOMTRADE(cfg, dat string) (*model.Trace, error) {
 
 // ParseTraceCSV reads a CSV with a header "t_ms,<channel> [unit],...".
 func ParseTraceCSV(data string) (*model.Trace, error) {
-	recs, err := csv.NewReader(bytes.NewReader([]byte(data))).ReadAll()
+	recs, err := csv.NewReader(strings.NewReader(data)).ReadAll()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read trace CSV: %w", err)
 	}
 	if len(recs) < 2 || len(recs[0]) < 2 || strings.TrimSpace(recs[0][0]) != "t_ms" {
 		return nil, fmt.Errorf("first column must be t_ms, then channels named \"name [unit]\"")
@@ -140,13 +153,13 @@ func ParseTraceCSV(data string) (*model.Trace, error) {
 	for n, r := range recs[1:] {
 		ms, err := strconv.ParseInt(strings.TrimSpace(r[0]), 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("row %d: bad t_ms", n+2)
+			return nil, fmt.Errorf("row %d: bad t_ms: %w", n+2, err)
 		}
 		vals := map[string]float64{}
 		for i, name := range names {
 			v, err := strconv.ParseFloat(strings.TrimSpace(r[i+1]), 64)
 			if err != nil {
-				return nil, fmt.Errorf("row %d column %s: bad value", n+2, name)
+				return nil, fmt.Errorf("row %d column %s: bad value: %w", n+2, name, err)
 			}
 			vals[name] = v
 		}

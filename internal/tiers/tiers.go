@@ -1,11 +1,14 @@
-// Package tiers is the tier-rule engine (brief R17). Rules propose a tier
-// with reasons; only a named human confirms, and the engine never confirms
-// on its own. The R10 hard rules constrain which tiers can be confirmed.
+// Package tiers is the tier-rule engine. Rules propose a tier (software
+// chaos, supervised GameDay, or simulation-only) with reasons; only a named
+// human confirms, and the engine never confirms on its own. The hard rules
+// (thermal runaway / fire protection, and the OT zone) constrain which tiers
+// can be confirmed.
 package tiers
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 
 	"gridrc/internal/model"
 	"gridrc/internal/refusal"
@@ -14,8 +17,8 @@ import (
 
 // Reason is one rule that fired, shown beside the proposal.
 type Reason struct {
-	RuleID string `json:"ruleId"`
-	Text   string `json:"text"`
+	RuleID refusal.Code `json:"ruleId"`
+	Text   string       `json:"text"`
 }
 
 // Proposal is the engine's output for one loss scenario.
@@ -75,10 +78,7 @@ func FactsOf(s *model.State, ls *model.LossScenario) Facts {
 			addNode(ca.ToID)
 		}
 	}
-	for k := range plant {
-		f.Plant = append(f.Plant, k)
-	}
-	sort.Strings(f.Plant)
+	f.Plant = slices.Sorted(maps.Keys(plant))
 	return f
 }
 
@@ -94,28 +94,28 @@ func Propose(s *model.State, ls *model.LossScenario) Proposal {
 	case f.FireDefeating:
 		p.Tier, p.Locked = model.TierSimulationOnly, true
 		p.Allowed = []string{model.TierSimulationOnly}
-		p.Reasons = append(p.Reasons, Reason{refusal.RuleThermalRunaway, "could induce thermal runaway or defeat BESS fire protection: simulation-only, forever"})
+		p.Reasons = append(p.Reasons, Reason{refusal.HardThermalRunaway, "could induce thermal runaway or defeat BESS fire protection: simulation-only, forever"})
 	case f.Electrical:
 		p.Tier = model.TierSimulationOnly
-		p.Reasons = append(p.Reasons, Reason{"TR-2.grid-disturbance", "a grid disturbance cannot be produced by a software injector; rehearse it in the twin and evidence it through commissioning"})
+		p.Reasons = append(p.Reasons, Reason{refusal.TierGridDisturbance, "a grid disturbance cannot be produced by a software injector; rehearse it in the twin and evidence it through commissioning"})
 	case f.Disaster:
 		p.Tier = model.TierSimulationOnly
-		p.Reasons = append(p.Reasons, Reason{"TR-3.disaster", "beyond-system impact (disaster class) is not rehearsed on equipment"})
+		p.Reasons = append(p.Reasons, Reason{refusal.TierDisaster, "beyond-system impact (disaster class) is not rehearsed on equipment"})
 	case f.ReachesOT:
 		p.Tier = model.TierGameDay
-		p.Reasons = append(p.Reasons, Reason{refusal.RuleOTZone, "reaches an OT zone, which is closed to injectors: supervised GameDay at most"})
+		p.Reasons = append(p.Reasons, Reason{refusal.HardOTZone, "reaches an OT zone, which is closed to injectors: supervised GameDay at most"})
 	default:
 		p.Tier = model.TierSoftwareChaos
-		p.Reasons = append(p.Reasons, Reason{"TR-5.it-only", "every fault targets IT-zone software: software chaos with an automated abort"})
+		p.Reasons = append(p.Reasons, Reason{refusal.TierITOnly, "every fault targets IT-zone software: software chaos with an automated abort"})
 	}
 	if f.ReachesOT && p.Tier != model.TierGameDay {
-		p.Reasons = append(p.Reasons, Reason{refusal.RuleOTZone, "reaches an OT zone: software chaos is never allowed"})
+		p.Reasons = append(p.Reasons, Reason{refusal.HardOTZone, "reaches an OT zone: software chaos is never allowed"})
 	}
 	if len(f.Plant) > 0 {
 		p.ConfirmRoles = []string{model.RoleControlsEE}
-		p.Reasons = append(p.Reasons, Reason{"R62.controls-ee", fmt.Sprintf("touches %v: only a controls/EE persona can confirm", f.Plant)})
+		p.Reasons = append(p.Reasons, Reason{refusal.ConfirmControlsEE, fmt.Sprintf("touches %v: only a controls/EE persona can confirm", f.Plant)})
 	} else {
-		p.ConfirmRoles = []string{model.RoleSRE, model.RoleInfra, model.RoleControlsEE}
+		p.ConfirmRoles = slices.Clone(model.EditorRoles)
 	}
 	return p
 }
@@ -125,25 +125,25 @@ func Propose(s *model.State, ls *model.LossScenario) Proposal {
 func CheckConfirm(s *model.State, ls *model.LossScenario, tier string, persona *model.Persona) error {
 	p := Propose(s, ls)
 	if tier != model.TierSoftwareChaos && tier != model.TierGameDay && tier != model.TierSimulationOnly {
-		return refusal.Newf("R17.tier", "choose software-chaos, gameday or simulation-only", "%q is not a tier", tier).With(ls.ID, "tier")
+		return refusal.Newf(refusal.ConfirmTier, "choose software-chaos, gameday or simulation-only", "%q is not a tier", tier).With(ls.ID, "tier")
 	}
 	if !model.Contains(p.Allowed, tier) {
 		if p.Locked {
-			return refusal.Newf(refusal.RuleThermalRunaway, "confirm simulation-only; this rule cannot be changed by any persona",
+			return refusal.Newf(refusal.HardThermalRunaway, "confirm simulation-only; this rule cannot be changed by any persona",
 				"%s could induce thermal runaway or defeat fire protection: it is simulation-only forever and cannot be %s", ls.ID, tier).With(ls.ID, "tier")
 		}
-		return refusal.Newf(refusal.RuleOTZone, "confirm gameday or simulation-only",
+		return refusal.Newf(refusal.HardOTZone, "confirm gameday or simulation-only",
 			"%s reaches an OT zone: software chaos is not allowed there", ls.ID).With(ls.ID, "tier")
 	}
 	if persona == nil {
-		return refusal.New("R62.persona", "no signed-in persona", "pick a persona in the top bar").With(ls.ID, "tier")
+		return refusal.New(refusal.NoPersona, "no signed-in persona", "pick a persona in the top bar").With(ls.ID, "tier")
 	}
 	if !model.Contains(p.ConfirmRoles, persona.Role) {
 		if len(p.TouchesPlant) > 0 {
-			return refusal.Newf("R62.controls-ee", "switch to a controls/EE persona to confirm",
+			return refusal.Newf(refusal.ConfirmControlsEE, "switch to a controls/EE persona to confirm",
 				"%s touches %v: only a controls/EE persona can confirm its tier; %s is %s", ls.ID, p.TouchesPlant, persona.Name, persona.Role).With(ls.ID, "tier")
 		}
-		return refusal.Newf("R63.edit-rights", "switch to an SRE, infra or controls/EE persona",
+		return refusal.Newf(refusal.EditRights, "switch to an SRE, infra or controls/EE persona",
 			"%s (%s) cannot confirm tiers", persona.Name, persona.Role).With(ls.ID, "tier")
 	}
 	return nil
@@ -158,34 +158,36 @@ func CheckStoredTier(s *model.State, ls *model.LossScenario) error {
 	p := Propose(s, ls)
 	// A confirmation stands only while its confirmer's role could still make
 	// it: an edit that later links the scenario to a plant asset voids an SRE
-	// confirmation instead of leaving it in place (R62).
+	// confirmation instead of leaving it in place.
 	if ls.Tier.State == model.ConfConfirmed && !model.Contains(p.ConfirmRoles, ls.Tier.PersonaRole) {
-		return refusal.Newf("R62.controls-ee", "clear the tier first, then have a controls/EE persona confirm it",
+		return refusal.Newf(refusal.ConfirmControlsEE, "clear the tier first, then have a controls/EE persona confirm it",
 			"%s touches %v and its tier was confirmed by a %s persona; only %v can confirm it", ls.ID, p.TouchesPlant, ls.Tier.PersonaRole, p.ConfirmRoles).With(ls.ID, "tier")
 	}
 	if model.Contains(p.Allowed, ls.Tier.Tier) {
 		return nil
 	}
 	if p.Locked {
-		return refusal.Newf(refusal.RuleThermalRunaway, "set its tier to simulation-only, or remove the tier",
+		return refusal.Newf(refusal.HardThermalRunaway, "set its tier to simulation-only, or remove the tier",
 			"%s could induce thermal runaway or defeat fire protection: tier %s is not allowed, it is simulation-only forever", ls.ID, ls.Tier.Tier).With(ls.ID, "tier")
 	}
-	return refusal.Newf(refusal.RuleOTZone, "set its tier to gameday or simulation-only",
+	return refusal.Newf(refusal.HardOTZone, "set its tier to gameday or simulation-only",
 		"%s reaches an OT zone: tier %s is not allowed", ls.ID, ls.Tier.Tier).With(ls.ID, "tier")
 }
 
-// CheckInjector enforces R10.ot-zone on a fault definition.
+// CheckInjector enforces the OT-zone and fire-protection hard rules on a
+// fault's injector: a software-chaos injector may only target IT-zone nodes
+// and never a fire-defeating fault kind.
 func CheckInjector(s *model.State, f *model.Fault) error {
 	if f.Injector != "software-chaos" {
 		return nil
 	}
 	n := s.Node(f.TargetNodeID)
 	if n != nil && n.Zone == "OT" {
-		return refusal.Newf(refusal.RuleOTZone, "use the twin injector, or target an IT-zone node",
+		return refusal.Newf(refusal.HardOTZone, "use the twin injector, or target an IT-zone node",
 			"%s: a software-chaos injector cannot target %s, which is in an OT zone", f.ID, n.ID).With(f.ID, "injector")
 	}
 	if sim.FireProtectionDefeating(f.Kind) {
-		return refusal.Newf(refusal.RuleThermalRunaway, "use the twin injector",
+		return refusal.Newf(refusal.HardThermalRunaway, "use the twin injector",
 			"%s: a %s fault can only be injected in the twin", f.ID, f.Kind).With(f.ID, "injector")
 	}
 	return nil

@@ -3,21 +3,24 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"gridrc/internal/refusal"
 )
 
-// D2 over the API: a typed persona name is refused, a role alone is named.
-// D19: delete removes the workspace in the path, for a workspace-right persona.
+// Over the API, a typed persona name is refused (personas are named by role
+// only), and delete removes the workspace in the path for a persona with
+// workspace rights.
 func TestAPIPersonaNamesAndDelete(t *testing.T) {
 	srv, id := setup(t, true)
 	w := srv.URL + "/api/w/" + id
 	code, m := do(t, "POST", w+"/personas", "P-1", `{"name":"Real Person","role":"infra"}`)
-	if code != 422 || rule(m) != "R62.name" {
+	if code != 422 || rule(m) != refusal.PersonaName {
 		t.Fatalf("typed name: %d %v", code, m)
 	}
 	if code, m = do(t, "POST", w+"/personas", "P-1", `{"role":"infra"}`); code != 200 {
 		t.Fatalf("add by role: %d %v", code, m)
 	}
-	if code, m = do(t, "DELETE", w, "P-5", ""); code != 422 || rule(m) != "R63.edit-rights" {
+	if code, m = do(t, "DELETE", w, "P-5", ""); code != 403 || rule(m) != refusal.EditRights {
 		t.Fatalf("compliance delete: %d %v", code, m)
 	}
 	if code, m = do(t, "DELETE", w, "P-1", ""); code != 200 {
@@ -28,7 +31,7 @@ func TestAPIPersonaNamesAndDelete(t *testing.T) {
 	}
 }
 
-// D4: the public handler serves no metrics.
+// The public handler serves no metrics; they live on a loopback listener.
 func TestPublicHandlerHasNoMetrics(t *testing.T) {
 	srv, _ := setup(t, true)
 	if code, _ := do(t, "GET", srv.URL+"/metrics", "", ""); code == 200 {
@@ -36,7 +39,7 @@ func TestPublicHandlerHasNoMetrics(t *testing.T) {
 	}
 }
 
-// C2: download filenames are reduced to [A-Za-z0-9._-] and capped.
+// Download filenames are reduced to [A-Za-z0-9._-] and capped.
 func TestAttachmentFilenames(t *testing.T) {
 	cases := map[string]string{
 		"gateway-latency.openslo.yaml": `attachment; filename="gateway-latency.openslo.yaml"`,

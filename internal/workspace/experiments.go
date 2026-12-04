@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +28,7 @@ func experimentInput(wsID string, s *model.State, e *model.Experiment, patched b
 	for _, id := range e.FaultIDs {
 		f := s.Fault(id)
 		if f == nil {
-			return in, nil, refusal.Newf("RI.experiment.faultIds", "fix the experiment's fault list", "%s references missing fault %s", e.ID, id)
+			return in, nil, refusal.Newf(refusal.MissingRef, "fix the experiment's fault list", "%s references missing fault %s", e.ID, id).With(e.ID, "faultIds")
 		}
 		faults = append(faults, f)
 	}
@@ -37,15 +36,15 @@ func experimentInput(wsID string, s *model.State, e *model.Experiment, patched b
 	for _, id := range e.AssertionIDs {
 		a := s.Assertion(id)
 		if a == nil {
-			return in, nil, refusal.Newf("RI.experiment.assertionIds", "fix the experiment's assertion list", "%s references missing assertion %s", e.ID, id)
+			return in, nil, refusal.Newf(refusal.MissingRef, "fix the experiment's assertion list", "%s references missing assertion %s", e.ID, id).With(e.ID, "assertionIds")
 		}
 		in.Assertions = append(in.Assertions, a)
 	}
 	if len(in.Assertions) == 0 {
-		return in, nil, refusal.New("R22.no-assertions", e.ID+" has no linked assertions to evaluate", "link at least one temporal assertion")
+		return in, nil, refusal.New(refusal.ExperimentNoAssertions, e.ID+" has no linked assertions to evaluate", "link at least one temporal assertion")
 	}
 	if patched && len(e.Patches) == 0 {
-		return in, nil, refusal.New("R22.no-patches", e.ID+" has no design change to run", "add a patch first")
+		return in, nil, refusal.New(refusal.ExperimentNoPatches, e.ID+" has no design change to run", "add a patch first")
 	}
 	return in, recompute.ExperimentBasis(s, e, patched), nil
 }
@@ -62,6 +61,8 @@ func runOne(ctx context.Context, w *Workspace, in sim.ExperimentInput, progress 
 	return res, nil
 }
 
+// applyResult stores a finished run on e and advances its stage: a design
+// run moves it to blast-radius review, a first fault run moves it to "ran".
 func applyResult(s *model.State, e *model.Experiment, res *model.ExpResult, patched bool) {
 	if patched {
 		e.DesignResult = res
@@ -89,7 +90,7 @@ func (w *Workspace) RunExperiment(ctx context.Context, p *model.Persona, id stri
 	w.mu.Unlock()
 	e := s.Experiment(id)
 	if e == nil {
-		return jobs.Job{}, refusal.Newf("R33.not-found", "pick an existing experiment", "%s does not exist", id)
+		return jobs.Job{}, refusal.Newf(refusal.NotFound, "pick an existing experiment", "%s does not exist", id)
 	}
 	in, basis, err := experimentInput(w.ID, s, e, patched)
 	if err != nil {
@@ -99,7 +100,11 @@ func (w *Workspace) RunExperiment(ctx context.Context, p *model.Persona, id stri
 		return jobs.Job{}, err
 	}
 	head := s.Head()
-	label := fmt.Sprintf("%s %s on v%d", id, map[bool]string{true: "design run", false: "run"}[patched], head.Version)
+	kind := "run"
+	if patched {
+		kind = "design run"
+	}
+	label := fmt.Sprintf("%s %s on v%d", id, kind, head.Version)
 	actor := *p
 	return w.deps.Jobs.Submit(w.ID, "experiment", label, w.deps.SweepTimeout, func(jctx context.Context, progress func(int, int)) error {
 		res, err := runOne(jctx, w, in, progress)
@@ -120,31 +125,31 @@ func (w *Workspace) RunExperiment(ctx context.Context, p *model.Persona, id stri
 	}, w.jobNotify)
 }
 
+// jobNotify publishes a job's status change to the workspace's subscribers.
 func (w *Workspace) jobNotify(j jobs.Job) {
 	jj := j
 	w.publish(Event{Type: "job", Job: &jj})
 }
 
-// Promote applies an experiment's patches as a new design-of-record version,
-// through the R23 fidelity gate (brief R22, R23, R65).
+// Promote applies an experiment's patches as a new design-of-record version.
+// It must first pass the fidelity gate: twin-only insights need real trace
+// evidence, and a confirming record must not fail its linked assertions.
 func (w *Workspace) Promote(ctx context.Context, p *model.Persona, id string) (*Outcome, error) {
 	now := w.deps.Clock.NowMs()
-	w.mu.Lock()
-	derived := w.derived
-	w.mu.Unlock()
 	return w.mutate(ctx, personaName(p)+" promoted "+id, func(s *model.State, _ map[string]*model.Trace) error {
 		e := s.Experiment(id)
 		if e == nil {
-			return refusal.Newf("R33.not-found", "pick an existing experiment", "%s does not exist", id)
+			return refusal.Newf(refusal.NotFound, "pick an existing experiment", "%s does not exist", id)
 		}
 		gate, err := designofrecord.CheckPromotion(s, e, p)
 		if err != nil {
 			return err
 		}
 		if gate.Gate == "trace-evidence" {
-			for _, rr := range derived.RecordResults {
+			// mutate holds w.mu, so w.derived is the state this write builds on.
+			for _, rr := range w.derived.RecordResults {
 				if rr.RecordID == e.ConfirmingRecordID && rr.Verdict == assert.Fail {
-					return refusal.Newf("R23.record-fails", "use a record whose linked assertions pass",
+					return refusal.Newf(refusal.EvidenceFails, "use a record whose linked assertions pass",
 						"confirming record %s fails %s, so it does not confirm the insight", rr.RecordID, rr.AssertionID).With(id, "confirmingRecordId")
 				}
 			}
@@ -168,7 +173,7 @@ func (w *Workspace) Promote(ctx context.Context, p *model.Persona, id string) (*
 }
 
 // Reanalyse re-runs every linked simulation experiment on the current head
-// and re-baselines UCAs and loss scenarios (brief R9, R25). Items that stay
+// and re-baselines UCAs and loss scenarios. Items that stay
 // stale (a tier proposal that changed since confirmation) get an explanation.
 // Every persona may start one: it changes no input, only brings results up to
 // date, so a read-only or controls/EE persona is never left looking at stale
@@ -245,7 +250,7 @@ func (w *Workspace) Reanalyse(ctx context.Context, p *model.Persona) (jobs.Job, 
 }
 
 // Rebaseline marks every UCA and loss scenario analysed against the current
-// state, and explains anything that must stay stale (gap G8).
+// state, and explains anything that must stay stale.
 func Rebaseline(s *model.State) {
 	for _, u := range s.UCAs {
 		u.AnalyzedBasis = recompute.UCABasis(s, u)
@@ -262,8 +267,13 @@ func Rebaseline(s *model.State) {
 	}
 }
 
-// repCache holds regenerated representative traces. Traces are a pure
-// function of their inputs, so they are a cache, never a source of truth.
+// maxRepresentativeTraces bounds how many regenerated traces one workspace
+// keeps in memory.
+const maxRepresentativeTraces = 6
+
+// repCache holds regenerated representative traces, evicting the oldest
+// first. Traces are a pure function of their inputs, so they are a cache,
+// never a source of truth.
 type repCache struct {
 	mu    sync.Mutex
 	order []string
@@ -283,7 +293,7 @@ func (c *repCache) put(k string, t *model.Trace) {
 		c.order = append(c.order, k)
 	}
 	c.m[k] = t
-	for len(c.order) > 6 {
+	for len(c.order) > maxRepresentativeTraces {
 		delete(c.m, c.order[0])
 		c.order = c.order[1:]
 	}
@@ -298,7 +308,7 @@ func (w *Workspace) ExperimentTrace(ctx context.Context, id, which string) (*mod
 	w.mu.Unlock()
 	e := s.Experiment(id)
 	if e == nil {
-		return nil, refusal.Newf("R33.not-found", "pick an existing experiment", "%s does not exist", id)
+		return nil, refusal.Newf(refusal.NotFound, "pick an existing experiment", "%s does not exist", id)
 	}
 	patched := which == "design"
 	in, basis, err := experimentInput(w.ID, s, e, patched)
@@ -340,8 +350,8 @@ func Decimate(t *model.Trace, maxPoints int) *model.Trace {
 	buckets := maxPoints / 3
 	keep := map[int]bool{0: true, n - 1: true}
 	per := float64(n) / float64(buckets)
-	for b := 0; b < buckets; b++ {
-		lo, hi := int(float64(b)*per), int(math.Min(float64(n), float64(b+1)*per))
+	for b := range buckets {
+		lo, hi := int(float64(b)*per), min(n, int(float64(b+1)*per))
 		if lo >= hi {
 			continue
 		}
@@ -360,7 +370,7 @@ func Decimate(t *model.Trace, maxPoints int) *model.Trace {
 		}
 	}
 	out := model.NewTrace(t.ID, t.Units)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if !keep[i] {
 			continue
 		}

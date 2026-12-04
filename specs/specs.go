@@ -1,31 +1,32 @@
 // Package specs loads the CUE specs (parameters, entity schemas, SLO schema,
-// hard rules) at boot and validates every edit against them (brief R48).
+// hard rules) at boot and validates every edit against them.
 package specs
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
 	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/build"
 	"cuelang.org/go/cue/cuecontext"
 	cueerrors "cuelang.org/go/cue/errors"
+	"cuelang.org/go/cue/parser"
 
-	"crypto/sha256"
 	"gridrc/internal/refusal"
 )
 
 //go:embed *.cue
 var files embed.FS
 
-// HardRulesDigest pins the R10 hard-rule text compiled into the binary.
+// HardRulesDigest pins the hard-rule text compiled into the binary.
 // Changing hardrules.cue fails Load until this is changed too, so the rules
-// change only by a reviewed code change, never by data (C1).
-const HardRulesDigest = "509061b4201095bf21c3a12811af6b7b3d83e12d282b7a205f0ac780d4dbc2d8"
+// change only by a reviewed code change, never by data.
+const HardRulesDigest = "4f7db918a2715a63dda4d7508e850261daf0c045da3c0f83c22e1893d81d5e89"
 
 // ParamDef is one design-of-record parameter definition.
 type ParamDef struct {
@@ -40,11 +41,11 @@ type ParamDef struct {
 	Bool    bool    `json:"bool"`
 }
 
-// HardRule is a read-only R10 rule.
+// HardRule is a read-only hard safety rule.
 type HardRule struct {
-	ID     string `json:"id"`
-	Text   string `json:"text"`
-	Source string `json:"source"`
+	ID     refusal.Code `json:"id"`
+	Text   string       `json:"text"`
+	Source string       `json:"source"`
 }
 
 // BurnAlert is one multiwindow burn-rate alert pair.
@@ -86,11 +87,6 @@ func Load() (*Specs, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read specs: %w", err)
 	}
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	sort.Strings(names)
 	hr, err := files.ReadFile("hardrules.cue")
 	if err != nil {
 		return nil, fmt.Errorf("read hard rules: %w", err)
@@ -98,24 +94,29 @@ func Load() (*Specs, error) {
 	if got := fmt.Sprintf("%x", sha256.Sum256(hr)); got != HardRulesDigest {
 		return nil, fmt.Errorf("hard rules changed: hardrules.cue digest %s, want %s (update HardRulesDigest deliberately, in review)", got, HardRulesDigest)
 	}
-	var src strings.Builder
-	for i, n := range names {
-		b, err := files.ReadFile(n)
+	// Every embedded file is one file of CUE package specs; build them as a
+	// single instance so they unify exactly as `cue eval ./specs` would.
+	inst := build.NewContext().NewInstance("specs", nil)
+	for _, e := range entries { // ReadDir returns entries sorted by name
+		b, err := files.ReadFile(e.Name())
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", n, err)
+			return nil, fmt.Errorf("read %s: %w", e.Name(), err)
 		}
-		s := string(b)
-		if i > 0 {
-			s = strings.Replace(s, "package specs", "", 1)
+		// The "specs/" prefix keeps schema positions distinct from an
+		// authored SLO, which compiles as plain "slo.cue".
+		f, err := parser.ParseFile("specs/"+e.Name(), b, parser.ParseComments)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", e.Name(), err)
 		}
-		src.WriteString(s)
-		src.WriteString("\n")
+		if err := inst.AddSyntax(f); err != nil {
+			return nil, fmt.Errorf("add %s: %w", e.Name(), err)
+		}
 	}
 	// The evaluator is pinned in code, never chosen by CUE_EXPERIMENT from
-	// the environment (C6). cuelang.org/go is security-relevant here: review
+	// the environment. cuelang.org/go is security-relevant here: review
 	// its upgrades, and revisit the validator sandbox on cue-lang/cue#3752.
 	ctx := cuecontext.New(cuecontext.EvaluatorVersion(cuecontext.EvalV3))
-	root := ctx.CompileString(src.String(), cue.Filename("specs"))
+	root := ctx.BuildInstance(inst)
 	if err := root.Validate(); err != nil {
 		return nil, fmt.Errorf("specs invalid: %w", err)
 	}
@@ -129,7 +130,7 @@ func Load() (*Specs, error) {
 		s.Params[k] = p
 		s.ParamOrder = append(s.ParamOrder, k)
 	}
-	sort.Strings(s.ParamOrder)
+	slices.Sort(s.ParamOrder)
 	if err := root.LookupPath(cue.ParsePath("hardRules")).Decode(&s.HardRules); err != nil {
 		return nil, fmt.Errorf("decode hard rules: %w", err)
 	}
@@ -152,17 +153,17 @@ func (s *Specs) Defaults() map[string]float64 {
 func (s *Specs) ValidateParam(key string, v float64) error {
 	p, ok := s.Params[key]
 	if !ok {
-		return refusal.Newf("SPEC.params.unknown", "use a parameter defined in specs/params.cue", "parameter %q does not exist", key).With(key, "value")
+		return refusal.Newf(refusal.ParamUnknown, "use a parameter defined in specs/params.cue", "parameter %q does not exist", key).With(key, "value")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	bound := s.ctx.CompileString(fmt.Sprintf(">=%v & <=%v", p.Min, p.Max))
 	if err := bound.Unify(s.ctx.Encode(v)).Validate(cue.Concrete(true)); err != nil {
-		return refusal.Newf("SPEC.params."+key, fmt.Sprintf("set %s between %g and %g %s", p.Label, p.Min, p.Max, p.Unit),
+		return refusal.Newf(refusal.ParamRange, fmt.Sprintf("set %s between %g and %g %s", p.Label, p.Min, p.Max, p.Unit),
 			"%s = %g %s is outside its range %g–%g %s", key, v, p.Unit, p.Min, p.Max, p.Unit).With(key, "value")
 	}
 	if p.Bool && v != 0 && v != 1 {
-		return refusal.Newf("SPEC.params."+key, "use 0 (off) or 1 (on)", "%s is an on/off design switch; %g is not 0 or 1", key, v).With(key, "value")
+		return refusal.Newf(refusal.ParamSwitch, "use 0 (off) or 1 (on)", "%s is an on/off design switch; %g is not 0 or 1", key, v).With(key, "value")
 	}
 	return nil
 }
@@ -181,15 +182,15 @@ func (s *Specs) ValidateEntity(def string, entity any) error {
 	}
 	v := s.ctx.CompileBytes(b)
 	if err := d.Unify(v).Validate(cue.Concrete(true)); err != nil {
-		return toRefusal("SPEC"+strings.ReplaceAll(def, "#", "."), err)
+		return schemaRefusal(err)
 	}
 	return nil
 }
 
-func toRefusal(prefix string, err error) error {
+func schemaRefusal(err error) error {
 	errs := cueerrors.Errors(err)
 	if len(errs) == 0 {
-		return refusal.New(prefix, err.Error(), "correct the value to match specs/entities.cue")
+		return refusal.New(refusal.EntitySchema, err.Error(), "correct the value to match specs/entities.cue")
 	}
 	e := errs[0]
 	segs := e.Path()
@@ -199,7 +200,7 @@ func toRefusal(prefix string, err error) error {
 	path := strings.Join(segs, ".")
 	format, args := e.Msg()
 	msg := fmt.Sprintf(format, args...)
-	r := refusal.Newf(prefix+"."+path, "change "+path+" to a value the spec allows (specs/*.cue)", "%s: %s", path, msg)
+	r := refusal.Newf(refusal.EntitySchema, "change "+path+" to a value the spec allows (specs/*.cue)", "%s: %s", path, msg)
 	r.Field = path
 	return r
 }
@@ -228,7 +229,7 @@ func (s *Specs) CompileSLOTrusted(src string) (SLOSpec, error) {
 }
 
 func sloRefusal(err error) error {
-	r := refusal.New("R48.slo-cue", "", "fix the CUE at the named line so it satisfies #SLOSpec in specs/slo.cue")
+	r := refusal.New(refusal.SpecInvalidCUE, "", "fix the CUE at the named line so it satisfies #SLOSpec in specs/slo.cue")
 	errs := cueerrors.Errors(err)
 	if len(errs) == 0 {
 		r.Message = err.Error()
@@ -260,6 +261,3 @@ func toAny[T any](xs []T) []any {
 	}
 	return out
 }
-
-// ErrNoSpec is returned for unknown definitions.
-var ErrNoSpec = errors.New("no spec")

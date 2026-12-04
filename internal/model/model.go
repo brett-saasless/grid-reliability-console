@@ -1,12 +1,12 @@
 // Package model holds the workspace entities. The same types are the seed
-// fixture, the import/export schema and the SQLite row bodies (brief R35, R50).
-// Field names carry their unit for every physical quantity (Q1-EN-01).
+// fixture, the import/export schema and the SQLite row bodies.
+// Field names carry their unit for every physical quantity.
 package model
 
 // SchemaVersion is the versioned seed/import/export schema.
 const SchemaVersion = 1
 
-// Roles a persona can hold (brief R62).
+// Roles a persona can hold.
 const (
 	RoleSRE         = "sre"
 	RoleInfra       = "infra"
@@ -22,21 +22,25 @@ const (
 // Roles lists every role in display order.
 var Roles = []string{RoleSRE, RoleInfra, RoleControlsEE, RoleServiceTeam, RoleCompliance, RoleLeadership, RoleProduct}
 
-// Tiers (brief R1, R17).
+// EditorRoles are the roles that may confirm tiers and promote insights.
+// Callers must not modify it.
+var EditorRoles = []string{RoleSRE, RoleInfra, RoleControlsEE}
+
+// Tiers a loss scenario can be confirmed at, from least to most isolated.
 const (
 	TierSoftwareChaos  = "software-chaos"
 	TierGameDay        = "gameday"
 	TierSimulationOnly = "simulation-only"
 )
 
-// Validation statuses of a model version (brief R23).
+// Validation statuses of a model version.
 const (
 	ValUnvalidated   = "unvalidated"
 	ValCommissioning = "validated-commissioning"
 	ValDisturbance   = "validated-disturbance"
 )
 
-// Provenance of evidence and traces (brief R64).
+// Provenance of evidence and traces.
 const (
 	ProvSeeded      = "seeded"
 	ProvImported    = "imported"
@@ -44,7 +48,7 @@ const (
 	ProvTwin        = "twin"
 )
 
-// Confirmation states for imported records and tiers (brief R62).
+// Confirmation states for imported records and tiers.
 const (
 	ConfConfirmed           = "confirmed"
 	ConfImportedUnconfirmed = "imported-unconfirmed"
@@ -59,7 +63,7 @@ type Meta struct {
 	Fictional   bool   `json:"fictional"`
 	// Generation counts resets to seed. Audit entries carry the generation
 	// they were written in, so an entry from before a reset is never read as
-	// being about the current entity with the same id (C12).
+	// being about the current entity with the same id.
 	Generation int `json:"generation,omitempty"`
 	// AuditTrimmed counts the oldest audit entries dropped at MaxAuditEntries.
 	AuditTrimmed int `json:"auditTrimmed,omitempty"`
@@ -69,19 +73,19 @@ type Meta struct {
 	PlanAsOfMs int64 `json:"planAsOfMs,omitempty"`
 }
 
-// MaxAuditEntries caps the audit trail (C12). The whole trail is saved with
+// MaxAuditEntries caps the audit trail. The whole trail is saved with
 // every write, so it cannot grow without bound; past the cap the oldest
 // entries are dropped and counted in Meta.AuditTrimmed.
 const MaxAuditEntries = 5000
 
-// Persona is a password-less mock identity (brief R62).
+// Persona is a password-less mock identity.
 type Persona struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Role   string `json:"role"`
 	Avatar string `json:"avatar"`
 	// UserEntered is kept only so older export files still parse; persona
-	// names are never typed (D2) and import clears it.
+	// names are never typed and import clears it.
 	UserEntered bool `json:"userEntered,omitempty"`
 }
 
@@ -165,7 +169,7 @@ type Hazard struct {
 	LossIDs  []string `json:"lossIds"`
 }
 
-// UCA is an unsafe control action, in one of the four STPA columns (R15).
+// UCA is an unsafe control action, in one of the four STPA columns.
 type UCA struct {
 	ID              string            `json:"id"`
 	ControlActionID string            `json:"controlActionId"`
@@ -177,7 +181,7 @@ type UCA struct {
 	StaleNote       string            `json:"staleNote,omitempty"`
 }
 
-// TierConfirmation records the named human who confirmed a tier (R17, R62).
+// TierConfirmation records the named human who confirmed a tier.
 type TierConfirmation struct {
 	Tier              string `json:"tier"`
 	State             string `json:"state"` // confirmed | imported-unconfirmed
@@ -192,7 +196,7 @@ type TierConfirmation struct {
 	Rationale string `json:"rationale,omitempty"`
 }
 
-// LossScenario is a loss scenario under one UCA (R16).
+// LossScenario is a loss scenario under one UCA.
 type LossScenario struct {
 	ID                   string            `json:"id"`
 	UCAID                string            `json:"ucaId"`
@@ -208,7 +212,7 @@ type LossScenario struct {
 	StaleNote            string            `json:"staleNote,omitempty"`
 }
 
-// Fault is a first-class, named, parameterised fault (R19).
+// Fault is a first-class, named, parameterised fault.
 type Fault struct {
 	ID           string             `json:"id"`
 	Name         string             `json:"name"`
@@ -235,7 +239,7 @@ type Condition struct {
 }
 
 // Assertion is a temporal hazard assertion in one shape:
-// trigger → within delay bound → response holds for T (R21).
+// trigger → within delay bound → response holds for T.
 type Assertion struct {
 	ID            string    `json:"id"`
 	Title         string    `json:"title"`
@@ -248,14 +252,14 @@ type Assertion struct {
 	Source        string    `json:"source,omitempty"`
 }
 
-// SweepRange randomises one fault or scenario parameter within limits (R20).
+// SweepRange randomises one fault or scenario parameter within limits.
 type SweepRange struct {
 	Target string  `json:"target"` // "<faultId>.<param>" or "scenario.drDurationS"
 	Min    float64 `json:"min"`
 	Max    float64 `json:"max"`
 }
 
-// Sweep is a randomised parameter sweep. Runs are capped at 200 (R61).
+// Sweep is a randomised parameter sweep. Runs are capped at 200.
 type Sweep struct {
 	Runs   int          `json:"runs"`
 	Seed   uint64       `json:"seed"`
@@ -269,7 +273,7 @@ type SimScenario struct {
 	HorizonS    float64 `json:"horizonS"`
 }
 
-// Patch sets one design-of-record parameter on an experiment's working copy (R65).
+// Patch sets one design-of-record parameter on an experiment's working copy.
 type Patch struct {
 	Param string  `json:"param"`
 	Value float64 `json:"value"`
@@ -310,7 +314,7 @@ type ExpResult struct {
 	Basis            map[string]string  `json:"basis"`
 }
 
-// Experiment follows the chaos-twin four steps (R22).
+// Experiment follows the chaos-twin four steps.
 type Experiment struct {
 	ID                 string      `json:"id"`
 	Title              string      `json:"title"`
@@ -350,7 +354,7 @@ type Reproduction struct {
 	Channel          string  `json:"channel"`
 }
 
-// ModelVersion is one version of the design of record (R65).
+// ModelVersion is one version of the design of record.
 type ModelVersion struct {
 	Version            int                `json:"version"`
 	CreatedAtMs        int64              `json:"createdAtMs"`
@@ -368,7 +372,7 @@ type ModelVersion struct {
 	Reproductions      []Reproduction     `json:"reproductions"`
 }
 
-// PendingChange is a parametric safety-rule edit awaiting controls/EE confirmation (R65).
+// PendingChange is a parametric safety-rule edit awaiting controls/EE confirmation.
 type PendingChange struct {
 	ID            string  `json:"id"`
 	Param         string  `json:"param"`
@@ -380,7 +384,7 @@ type PendingChange struct {
 	AtMs          int64   `json:"atMs"`
 }
 
-// TraceMeta describes a stored trace-bearing record (R64). Sample data is
+// TraceMeta describes a stored trace-bearing record. Sample data is
 // held beside the state, keyed by ID.
 type TraceMeta struct {
 	ID         string            `json:"id"`
@@ -409,7 +413,7 @@ type Replay struct {
 	Channel    string  `json:"channel"`
 }
 
-// Requirement is one line of the commissioning / ride-through checklist (R28).
+// Requirement is one line of the commissioning / ride-through checklist.
 type Requirement struct {
 	ID           string `json:"id"`
 	Text         string `json:"text"`
@@ -432,7 +436,7 @@ type Confirmation struct {
 	AtMs        int64  `json:"atMs,omitempty"`
 }
 
-// EvidenceRecord is a commissioning, ride-through or load-model record (R28).
+// EvidenceRecord is a commissioning, ride-through or load-model record.
 type EvidenceRecord struct {
 	ID           string        `json:"id"`
 	Type         string        `json:"type"` // full-load | no-load | voltage-step-plus10 | voltage-step-minus10 | ride-through | load-model | bess-load-step
@@ -457,7 +461,7 @@ type Signoff struct {
 	AtMs        int64  `json:"atMs"`
 }
 
-// GameDayResult is attached when a GameDay runs (R24, R64).
+// GameDayResult is attached when a GameDay runs.
 type GameDayResult struct {
 	Provenance       string        `json:"provenance"`
 	TraceID          string        `json:"traceId,omitempty"`
@@ -466,7 +470,7 @@ type GameDayResult struct {
 	Confirmation     *Confirmation `json:"confirmation,omitempty"`
 }
 
-// GameDay is a supervised exercise plan (R24).
+// GameDay is a supervised exercise plan.
 type GameDay struct {
 	ID               string         `json:"id"`
 	Title            string         `json:"title"`
@@ -490,7 +494,7 @@ type SLOWindow struct {
 	Source   string  `json:"source,omitempty"`
 }
 
-// SLO is authored in CUE (R26, R48). The structured fields are derived from
+// SLO is authored in CUE. The structured fields are derived from
 // the CUE source on every save.
 type SLO struct {
 	ID               string      `json:"id"`
@@ -512,7 +516,7 @@ type TimelineEntry struct {
 	Text string `json:"text"`
 }
 
-// CASTFinding is one controller-level finding of a CAST postmortem (R27).
+// CASTFinding is one controller-level finding of a CAST postmortem.
 type CASTFinding struct {
 	ControllerID     string `json:"controllerId"`
 	ProcessModelFlaw string `json:"processModelFlaw"`
@@ -525,7 +529,7 @@ type Postmortem struct {
 	Findings []CASTFinding `json:"findings"`
 }
 
-// Incident correlates workload telemetry with POI electrical data (R27).
+// Incident correlates workload telemetry with POI electrical data.
 type Incident struct {
 	ID          string          `json:"id"`
 	Title       string          `json:"title"`
@@ -539,7 +543,7 @@ type Incident struct {
 	Postmortem  *Postmortem     `json:"postmortem,omitempty"`
 }
 
-// GridEvent is a DR event or other grid obligation window (R29).
+// GridEvent is a DR event or other grid obligation window.
 type GridEvent struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"` // dr
@@ -549,7 +553,7 @@ type GridEvent struct {
 	Active  bool   `json:"active"`
 }
 
-// Rollout is a deploy subject to the deploy-safety policy (R29).
+// Rollout is a deploy subject to the deploy-safety policy.
 type Rollout struct {
 	ID        string `json:"id"`
 	ServiceID string `json:"serviceId"`
@@ -565,7 +569,7 @@ type Live struct {
 	Sources    map[string]string `json:"sources,omitempty"`
 }
 
-// AuditEntry records persona and confirmation activity (R62).
+// AuditEntry records persona and confirmation activity.
 type AuditEntry struct {
 	Seq         int    `json:"seq"`
 	AtMs        int64  `json:"atMs"`

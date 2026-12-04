@@ -3,6 +3,7 @@ package specs
 import (
 	"context"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ indicator: {
 	total: "b"
 }`
 
-func ruleOf(t *testing.T, err error) string {
+func ruleOf(t *testing.T, err error) refusal.Code {
 	t.Helper()
 	r, ok := refusal.As(err)
 	if !ok {
@@ -29,7 +30,7 @@ func ruleOf(t *testing.T, err error) string {
 	return r.RuleID
 }
 
-// The compile runs in a child process, not in this one (D15).
+// The compile runs in a child process, not in this one.
 func TestCompileSLORunsInChild(t *testing.T) {
 	if os.Getenv(envChild) != "" {
 		t.Fatal("test process must not be the validator child")
@@ -41,10 +42,10 @@ func TestCompileSLORunsInChild(t *testing.T) {
 }
 
 func TestPrecheckRefusesImportsAttributesAndSize(t *testing.T) {
-	cases := map[string]string{
-		"R48.slo-import":    "import \"strings\"\n" + okSLO,
-		"R48.slo-attribute": "x: _ @embed(file=\"/etc/passwd\")\n" + okSLO,
-		"R48.slo-size":      okSLO + "\n// " + strings.Repeat("x", maxSourceBytes),
+	cases := map[refusal.Code]string{
+		refusal.SpecImport:    "import \"strings\"\n" + okSLO,
+		refusal.SpecAttribute: "x: _ @embed(file=\"/etc/passwd\")\n" + okSLO,
+		refusal.SpecTooLong:   okSLO + "\n// " + strings.Repeat("x", maxSourceBytes),
 	}
 	for want, src := range cases {
 		_, err := CompileSLOWithin(context.Background(), src, SaveBudget)
@@ -53,7 +54,7 @@ func TestPrecheckRefusesImportsAttributesAndSize(t *testing.T) {
 		}
 	}
 	src := "@extern(embed)\n" + okSLO
-	if _, err := CompileSLOWithin(context.Background(), src, SaveBudget); ruleOf(t, err) != "R48.slo-attribute" {
+	if _, err := CompileSLOWithin(context.Background(), src, SaveBudget); ruleOf(t, err) != refusal.SpecAttribute {
 		t.Errorf("file-level @extern not refused: %v", err)
 	}
 }
@@ -61,12 +62,12 @@ func TestPrecheckRefusesImportsAttributesAndSize(t *testing.T) {
 // A compile past its budget is killed and refused with the budget's rule.
 func TestCompileSLOBudgetKillsChild(t *testing.T) {
 	_, err := CompileSLOWithin(context.Background(), okSLO, time.Millisecond)
-	if got := ruleOf(t, err); got != "R60.validator-budget" {
-		t.Fatalf("want R60.validator-budget, got %s", got)
+	if got := ruleOf(t, err); got != refusal.ValidatorTimeout {
+		t.Fatalf("want %s, got %s", refusal.ValidatorTimeout, got)
 	}
 }
 
-// With every slot taken, a save is refused "busy, retry", not queued (D17).
+// With every slot taken, a save is refused "busy, retry", not queued.
 func TestCompileSLOAdmissionRefusesWhenBusy(t *testing.T) {
 	for i := 0; i < validatorSlots; i++ {
 		slots <- struct{}{}
@@ -78,8 +79,8 @@ func TestCompileSLOAdmissionRefusesWhenBusy(t *testing.T) {
 	}()
 	start := time.Now()
 	_, err := CompileSLOWithin(context.Background(), okSLO, SaveBudget)
-	if got := ruleOf(t, err); got != "R60.validator-busy" {
-		t.Fatalf("want R60.validator-busy, got %s", got)
+	if got := ruleOf(t, err); got != refusal.ValidatorBusy {
+		t.Fatalf("want %s, got %s", refusal.ValidatorBusy, got)
 	}
 	if d := time.Since(start); d > admissionWait+200*time.Millisecond {
 		t.Fatalf("busy refusal took %s; it must not queue", d)
@@ -108,7 +109,35 @@ func TestCompileCacheAndImportBudget(t *testing.T) {
 		t.Fatalf("cached SLO spawned a child: %v", err)
 	}
 	_, err = s.CompileSLOUntil(okSLO+"\n// fresh", time.Now().Add(-time.Second))
-	if got := ruleOf(t, err); got != "R60.import-cue-budget" {
-		t.Fatalf("want R60.import-cue-budget, got %s", got)
+	if got := ruleOf(t, err); got != refusal.ValidatorImportBudget {
+		t.Fatalf("want %s, got %s", refusal.ValidatorImportBudget, got)
+	}
+}
+
+// memoryBomb is a valid-looking SLO whose description forces CUE to build
+// over a million structs, far past the child's memory cap.
+const memoryBomb = `_d: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+_b: [for a in _d for b in _d for c in _d for d in _d for e in _d {x: "padding-padding-padding"}]
+service: "api-gateway"
+name: "gateway-availability"
+description: "\(len(_b))"
+objectivePercent: 99.9
+windowDays: 30
+indicator: {
+	good: "a"
+	total: "b"
+}`
+
+// On Linux the child's RLIMIT_DATA stops a compile that would eat the
+// server's memory, and the save is refused with the limit's rule. A
+// race-detector build skips the cap (see limitChild), so this test runs in
+// the normal-build CI step.
+func TestValidatorMemoryCap(t *testing.T) {
+	if runtime.GOOS != "linux" || raceDetector {
+		t.Skip("RLIMIT_DATA is enforced only on Linux, in a normal build")
+	}
+	_, err := CompileSLOWithin(context.Background(), memoryBomb, SaveBudget)
+	if got := ruleOf(t, err); got != refusal.ValidatorLimit {
+		t.Fatalf("want %s, got %s (%v)", refusal.ValidatorLimit, got, err)
 	}
 }

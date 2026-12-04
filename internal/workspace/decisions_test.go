@@ -3,18 +3,21 @@ package workspace_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"gridrc/internal/model"
+	"gridrc/internal/refusal"
 	"gridrc/internal/workspace"
 )
 
-// D2: persona names are chosen by the app, never typed.
+// Persona names are chosen by the app, never typed, and follow the role's
+// first letter, including after a role change.
 func TestPersonaNamesAreAppChosen(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	st, _ := w.Snapshot()
 	for _, p := range st.Personas {
 		if !model.ValidPersonaName(p.Name, p.Role) {
@@ -22,7 +25,7 @@ func TestPersonaNamesAreAppChosen(t *testing.T) {
 		}
 	}
 	_, err := w.AddPersona(ctx, sre, "Real Person", model.RoleInfra)
-	wantRule(t, err, "R62.name")
+	wantRule(t, err, refusal.PersonaName)
 	out, err := w.AddPersona(ctx, sre, "", model.RoleLeadership)
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +42,7 @@ func TestPersonaNamesAreAppChosen(t *testing.T) {
 	}
 }
 
+// exported returns w's bundle as JSON.
 func exported(t *testing.T, w *workspace.Workspace) []byte {
 	t.Helper()
 	raw, err := json.Marshal(w.Export())
@@ -48,11 +52,13 @@ func exported(t *testing.T, w *workspace.Workspace) []byte {
 	return raw
 }
 
-func importRefusedWith(t *testing.T, w *workspace.Workspace, bun *workspace.Bundle, rule string) {
+// importRefusedWith imports bun into w and fails unless the import is refused
+// with rule among its per-row refusals.
+func importRefusedWith(t *testing.T, w *workspace.Workspace, bun *workspace.Bundle, rule refusal.Code) {
 	t.Helper()
-	_, err := w.Import(context.Background(), w.Persona("P-1"), bun)
-	ir, ok := err.(*workspace.ErrImportRefused)
-	if !ok {
+	_, err := w.Import(context.Background(), w.Persona(pSRE), bun)
+	var ir *workspace.ErrImportRefused
+	if !errors.As(err, &ir) {
 		t.Fatalf("want an import refusal with %s, got %v", rule, err)
 	}
 	for _, r := range ir.Report.Refused {
@@ -63,62 +69,70 @@ func importRefusedWith(t *testing.T, w *workspace.Workspace, bun *workspace.Bund
 	t.Fatalf("import refusal lacks %s: %+v", rule, ir.Report.Refused)
 }
 
-// D2 on import, and D12's entity-count, fan-out and nesting-depth bounds.
-func TestImportBoundsAndPersonaNames(t *testing.T) {
+// An import replaces typed persona names, and refuses files past the
+// entity-count, fan-out and JSON nesting-depth bounds.
+func TestImportEnforcesBoundsAndRenamesPersonas(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	raw := exported(t, w)
 
 	// A typed persona name in a file is replaced, everywhere it is recorded.
-	bun, _ := workspace.ParseBundle(raw)
+	bun := parseBundle(t, raw)
 	bun.State.Personas[0].Name = "Real Person"
 	for _, g := range bun.State.GameDays {
 		for i := range g.Signoffs {
-			if g.Signoffs[i].PersonaID == "P-1" {
+			if g.Signoffs[i].PersonaID == pSRE {
 				g.Signoffs[i].PersonaName = "Real Person"
 			}
 		}
 	}
-	if _, err := w.Import(context.Background(), w.Persona("P-1"), bun); err != nil {
+	if _, err := w.Import(context.Background(), w.Persona(pSRE), bun); err != nil {
+		var ir *workspace.ErrImportRefused
+		if errors.As(err, &ir) {
+			for _, r := range ir.Report.Refused {
+				t.Logf("refused: %s %s: %s", r.RuleID, r.Target, r.Error())
+			}
+		}
 		t.Fatal(err)
 	}
 	st, _ := w.Snapshot()
 	if b, _ := json.Marshal(st); strings.Contains(string(b), "Real Person") {
 		t.Fatal("a typed persona name survived the import")
 	}
-	if p := w.Persona("P-1"); !model.ValidPersonaName(p.Name, p.Role) {
+	if p := w.Persona(pSRE); !model.ValidPersonaName(p.Name, p.Role) {
 		t.Fatalf("imported persona not renamed: %+v", p)
 	}
 
-	bun, _ = workspace.ParseBundle(raw)
+	bun = parseBundle(t, raw)
 	for i := 0; i <= model.MaxLinksPerList; i++ {
 		bun.State.UCAs[0].HazardIDs = append(bun.State.UCAs[0].HazardIDs, "H-1")
 	}
-	importRefusedWith(t, w, bun, "R61.import-fanout")
+	importRefusedWith(t, w, bun, refusal.ImportFanout)
 
-	bun, _ = workspace.ParseBundle(raw)
+	bun = parseBundle(t, raw)
 	h := *bun.State.Hazards[0]
 	for len(bun.State.Hazards) <= model.MaxEntitiesPerKind {
 		c := h
 		bun.State.Hazards = append(bun.State.Hazards, &c)
 	}
-	importRefusedWith(t, w, bun, "R61.import-count")
+	importRefusedWith(t, w, bun, refusal.ImportCount)
 
 	deep := strings.Repeat("[", model.MaxJSONDepth+1) + strings.Repeat("]", model.MaxJSONDepth+1)
 	_, err := workspace.ParseBundle([]byte(deep))
-	wantRule(t, err, "R61.import-depth")
+	wantRule(t, err, refusal.ImportDepth)
 
 	// The untouched export still imports: the bounds leave the seed room.
-	bun, _ = workspace.ParseBundle(raw)
-	if _, err := w.Import(context.Background(), w.Persona("P-1"), bun); err != nil {
+	bun = parseBundle(t, raw)
+	if _, err := w.Import(context.Background(), w.Persona(pSRE), bun); err != nil {
 		t.Fatalf("a clean export no longer imports: %v", err)
 	}
 }
 
-// D13: a formula-looking text cell is quoted in CSV, and the CSV round-trips.
+// A text cell a spreadsheet would run as a formula is quoted in a CSV export,
+// and the CSV still round-trips to the original value.
 func TestCSVExportEscapesFormulas(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	evil := `=HYPERLINK("http://example.invalid","x")`
 	if _, err := w.Patch(ctx, sre, "hazard", "H-1", map[string]any{"title": evil}); err != nil {
 		t.Fatal(err)
@@ -139,12 +153,13 @@ func TestCSVExportEscapesFormulas(t *testing.T) {
 	}
 }
 
-// D20: reset keeps the audit trail. D19: delete removes the workspace now.
+// Reset keeps the audit trail and logs itself; delete removes the workspace
+// and its index entry at once.
 func TestResetKeepsAuditAndDeleteRemoves(t *testing.T) {
 	e := newEnv(t, workspace.Config{})
 	w := e.ws(t)
 	ctx := context.Background()
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	if _, err := w.Patch(ctx, sre, "hazard", "H-1", map[string]any{"title": "before reset"}); err != nil {
 		t.Fatal(err)
 	}
@@ -158,20 +173,21 @@ func TestResetKeepsAuditAndDeleteRemoves(t *testing.T) {
 	if len(st.Audit) != before+1 || last.Action != "reset" || last.PersonaRole != model.RoleSRE {
 		t.Fatalf("reset dropped the audit trail or did not log itself: %d → %d, last %+v", before, len(st.Audit), last)
 	}
-	err := e.mgr.Delete(w.ID, w.Persona("P-5"))
-	wantRule(t, err, "R63.edit-rights")
+	err := e.mgr.Delete(w.ID, w.Persona(pCompliance))
+	wantRule(t, err, refusal.EditRights)
 	if err := e.mgr.Delete(w.ID, sre); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.mgr.Get(ctx, w.ID)
-	wantRule(t, err, "R53.workspace")
+	wantRule(t, err, refusal.WorkspaceNotFound)
 	if _, ok := e.mgr.Info(w.ID); ok {
 		t.Fatal("deleted workspace still in the index")
 	}
 }
 
-// D11: there is no advance-notice field; expiry is stated, not notified.
-func TestNoAdvanceNotice(t *testing.T) {
+// A hosted workspace states its expiry time; there is no advance-notice
+// field, because nothing could deliver one.
+func TestInfoStatesExpiryWithoutNotice(t *testing.T) {
 	e := newEnv(t, workspace.Config{})
 	w := e.ws(t)
 	in, _ := e.mgr.Info(w.ID)
@@ -185,29 +201,30 @@ func TestNoAdvanceNotice(t *testing.T) {
 }
 
 // A workspace deleted while a handler still holds it cannot be written or
-// reset back into existence (review finding: reset raced delete).
+// reset back into existence.
 func TestDeletedWorkspaceRefusesWrites(t *testing.T) {
 	e := newEnv(t, workspace.Config{})
 	w := e.ws(t)
 	ctx := context.Background()
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	if err := e.mgr.Delete(w.ID, sre); err != nil {
 		t.Fatal(err)
 	}
 	_, err := w.Reset(ctx, sre)
-	wantRule(t, err, "R53.workspace")
+	wantRule(t, err, refusal.WorkspaceNotFound)
 	_, err = w.Patch(ctx, sre, "hazard", "H-1", map[string]any{"title": "ghost"})
-	wantRule(t, err, "R53.workspace")
+	wantRule(t, err, refusal.WorkspaceNotFound)
 	if _, ok := e.mgr.Info(w.ID); ok {
 		t.Fatal("deleted workspace came back")
 	}
 }
 
-// D13: a value that already starts with a quote survives the round trip too.
+// Values that start with a quote or a formula character survive a CSV
+// export and re-import unchanged.
 func TestCSVQuoteRoundTrip(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	for _, v := range []string{"'=already quoted", "'plain quote", "-not a number", "+1 555"} {
 		if _, err := w.Patch(ctx, sre, "hazard", "H-1", map[string]any{"title": v}); err != nil {
 			t.Fatal(err)
@@ -226,11 +243,11 @@ func TestCSVQuoteRoundTrip(t *testing.T) {
 	}
 }
 
-// C12: a reset starts a new generation; older entries keep theirs.
+// A reset starts a new audit generation; older entries keep theirs.
 func TestResetStartsNewAuditGeneration(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	if _, err := w.Patch(ctx, sre, "hazard", "H-1", map[string]any{"title": "gen 0"}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,9 +264,9 @@ func TestResetStartsNewAuditGeneration(t *testing.T) {
 	}
 }
 
-// C7: the streamed export parses back to the same bundle.
-// C2: an imported trace id that is not an #ID is refused.
-func TestStreamedExportAndTraceIDs(t *testing.T) {
+// The streamed export parses back to the same bundle, and an imported trace
+// id that could escape a filename is refused.
+func TestStreamedExportRoundTripsAndRefusesBadTraceIDs(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	var buf strings.Builder
 	if err := workspace.WriteBundle(&buf, w.Export()); err != nil {
@@ -259,24 +276,27 @@ func TestStreamedExportAndTraceIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(w.Export())
-	gotJSON, _ := json.Marshal(got)
+	want := exported(t, w)
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(want) != string(gotJSON) {
 		t.Fatal("streamed export does not round-trip")
 	}
 	bad := strings.Replace(buf.String(), `"traces":{"`, `"traces":{"../evil\"x":{"id":"x","tMs":[0],"channels":{},"units":{}},"`, 1)
 	_, err = workspace.ParseBundle([]byte(bad))
-	wantRule(t, err, "R64.trace-id")
+	wantRule(t, err, refusal.TraceID)
 }
 
-// Second review: after a trace import and then a whole-workspace import, the
-// export still re-imports (no orphan samples), and the import started a new
-// audit generation (C12).
-func TestExportAfterImportsReimports(t *testing.T) {
+// After a trace import and then a whole-workspace import, the export still
+// re-imports (it carries no orphan trace samples), and the import started a
+// new audit generation.
+func TestExportAfterImportsStillReimports(t *testing.T) {
 	e := newEnv(t, workspace.Config{Local: true})
 	a, fresh := e.ws(t), e.ws(t)
 	ctx := context.Background()
-	sre := a.Persona("P-1")
+	sre := a.Persona(pSRE)
 	if _, err := a.ImportTrace(ctx, sre, workspace.TraceImport{Title: "probe", Format: "csv", Data: "t_ms,voltage_pu [pu]\n0,1\n1000,0.98\n",
 		Category: "commissioning", EvidenceType: "voltage-step-minus10", BuildingID: "B-2", UCAIDs: []string{}, AssertionIDs: []string{}}); err != nil {
 		t.Fatal(err)
@@ -306,15 +326,15 @@ func TestExportAfterImportsReimports(t *testing.T) {
 func TestReadOnlyPersonaCannotManagePersonas(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	pia := w.Persona("P-7")
+	pia := w.Persona(pProduct)
 	if pia == nil || pia.Role != model.RoleProduct {
 		t.Fatalf("seed P-7 should be the product persona: %+v", pia)
 	}
 	_, err := w.AddPersona(ctx, pia, "", model.RoleSRE)
-	wantRule(t, err, "R63.edit-rights")
-	_, err = w.SetPersonaRole(ctx, pia, "P-7", model.RoleSRE)
-	wantRule(t, err, "R63.edit-rights")
-	if p := w.Persona("P-7"); p.Role != model.RoleProduct {
+	wantRule(t, err, refusal.EditRights)
+	_, err = w.SetPersonaRole(ctx, pia, pProduct, model.RoleSRE)
+	wantRule(t, err, refusal.EditRights)
+	if p := w.Persona(pProduct); p.Role != model.RoleProduct {
 		t.Fatalf("refused role change still applied: %+v", p)
 	}
 }
@@ -363,7 +383,7 @@ func TestLastManagerCannotBeDemoted(t *testing.T) {
 		}
 	}
 	_, err := w.SetPersonaRole(ctx, actor, actor.ID, model.RoleProduct)
-	wantRule(t, err, "R62.last-manager")
+	wantRule(t, err, refusal.LastManager)
 	if p := w.Persona(actor.ID); !workspace.CanEdit(p.Role, model.AreaWorkspace) {
 		t.Fatalf("refused demotion still applied: %+v", p)
 	}

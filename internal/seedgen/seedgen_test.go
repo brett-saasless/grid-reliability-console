@@ -13,7 +13,7 @@ import (
 )
 
 // The committed fixture must equal a fresh generation: the generator is
-// deterministic and the fixture is never hand-edited (Q1-ST-05).
+// deterministic and the fixture is never hand-edited.
 func TestFixtureIsRegenerable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("regenerates the full seed")

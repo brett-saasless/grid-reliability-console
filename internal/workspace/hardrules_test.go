@@ -2,16 +2,16 @@ package workspace_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"gridrc/internal/hardrules"
 	"gridrc/internal/model"
+	"gridrc/internal/refusal"
 	"gridrc/internal/workspace"
 )
 
-// C1: no edit can take a scenario or node out from under a hard rule. Each
-// case is a route the audit found, or a neighbour of one.
+// Hard-rule status is one-way: no edit can take a seed scenario or node out
+// from under a hard rule, whichever field it changes.
 func TestHardRuleStatusIsOneWay(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -42,28 +42,28 @@ func TestHardRuleStatusIsOneWay(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			w := newEnv(t, workspace.Config{Local: true}).ws(t)
-			err := c.edit(w, w.Persona("P-1"))
+			err := c.edit(w, w.Persona(pSRE))
 			if err == nil {
 				t.Fatal("the edit was accepted")
 			}
-			wantRule(t, err, "R10.read-only")
-			if _, err := w.ConfirmTier(ctx, w.Persona("P-3"), "LS-15", model.TierGameDay, "test rationale"); err == nil {
+			wantRule(t, err, refusal.HardReadOnly)
+			if _, err := w.ConfirmTier(ctx, w.Persona(pControlsEE), "LS-15", model.TierGameDay, "test rationale"); err == nil {
 				t.Fatal("LS-15 confirmed as GameDay")
 			}
 		})
 	}
 }
 
-// R21: an arbitrary import cannot promote a thermal-runaway scenario.
+// An import cannot clear a seed scenario's thermal-runaway flag to confirm it
+// at a live tier.
 func TestImportCannotPromoteThermalRunaway(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
-	raw, _ := json.Marshal(w.Export())
-	bun, _ := workspace.ParseBundle(raw)
+	bun := parseBundle(t, exported(t, w))
 	ls := bun.State.Scenario("LS-15")
 	ls.ThermalRunaway, ls.FaultIDs = false, []string{}
-	ls.Tier = &model.TierConfirmation{Tier: model.TierGameDay, State: model.ConfConfirmed, PersonaID: "P-3"}
-	_, err := w.Import(context.Background(), w.Persona("P-1"), bun)
-	wantRule(t, err, "R10.read-only")
+	ls.Tier = &model.TierConfirmation{Tier: model.TierGameDay, State: model.ConfConfirmed, PersonaID: pControlsEE}
+	_, err := w.Import(context.Background(), w.Persona(pSRE), bun)
+	wantRule(t, err, refusal.HardReadOnly)
 	st, _ := w.Snapshot()
 	if !st.Scenario("LS-15").ThermalRunaway {
 		t.Fatal("the refused import changed LS-15")
@@ -78,20 +78,20 @@ func TestHardRuleSelfTestPassesOnSeed(t *testing.T) {
 	}
 }
 
-// R62 (second review): unlinking a scenario from its plant asset, confirming
-// as an SRE, then relinking must not leave an SRE confirmation on it.
+// A scenario that touches a plant asset needs a controls/EE confirmation, so
+// unlinking it, confirming as an SRE and relinking it must be refused.
 func TestPlantRelinkVoidsSREConfirmation(t *testing.T) {
 	ctx := context.Background()
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	if _, err := w.Patch(ctx, sre, "loss-scenario", "LS-9", map[string]any{"ucaId": "UCA-7"}); err != nil {
-		t.Skipf("unlink refused outright, which also closes the route: %v", err)
+		t.Fatalf("unlinking LS-9 from its plant asset: %v", err)
 	}
 	if _, err := w.ConfirmTier(ctx, sre, "LS-9", model.TierGameDay, "test rationale"); err != nil {
-		t.Skipf("confirm refused outright: %v", err)
+		t.Fatalf("confirming the unlinked LS-9 as an SRE: %v", err)
 	}
 	_, err := w.Patch(ctx, sre, "loss-scenario", "LS-9", map[string]any{"ucaId": "UCA-5"})
-	wantRule(t, err, "R62.controls-ee")
+	wantRule(t, err, refusal.ConfirmControlsEE)
 }
 
 // A hard-rule scenario the evaluator created, with no tier, can be removed;
@@ -99,7 +99,7 @@ func TestPlantRelinkVoidsSREConfirmation(t *testing.T) {
 func TestUserCreatedHardRuleScenarioCanBeCorrected(t *testing.T) {
 	ctx := context.Background()
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
-	sre := w.Persona("P-1")
+	sre := w.Persona(pSRE)
 	out, err := w.Create(ctx, sre, "loss-scenario", map[string]any{"ucaId": "UCA-9", "thermalRunaway": true})
 	if err != nil {
 		t.Fatal(err)

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"gridrc/internal/refusal"
 )
 
 // Hosted: one address cannot mint workspaces without limit (each new one can
@@ -32,7 +34,7 @@ func TestHostedCreateIsRationedPerAddress(t *testing.T) {
 func TestAskMeOffWithoutKey(t *testing.T) {
 	srv, ws := setup(t, true)
 	code, body := do(t, "POST", srv.URL+"/api/w/"+ws+"/askme", "", `{"messages":[{"role":"user","text":"hi"}]}`)
-	if code != http.StatusUnprocessableEntity || !strings.Contains(fmt.Sprint(body), "R66.askme-off") {
+	if code != http.StatusServiceUnavailable || !strings.Contains(fmt.Sprint(body), string(refusal.AskMeOff)) {
 		t.Fatalf("askme with no key: %d %v", code, body)
 	}
 }

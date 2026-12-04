@@ -1,6 +1,6 @@
 package specs
 
-// Schema an authored SLO must satisfy (brief R26, R48). Each SLO's CUE
+// Schema an authored SLO must satisfy. Each SLO's CUE
 // source is unified with #SLOSpec on every save.
 #SLOSpec: {
 	service:          "api-gateway" | "authn" | "edge-ingest" | "dispatch-gateway" | "telemetry-bridge" | "customer-data-api"

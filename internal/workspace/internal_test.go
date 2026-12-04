@@ -8,8 +8,8 @@ import (
 	"gridrc/internal/refusal"
 )
 
-// D12: with every recompute slot taken, an edit is refused "retry", not queued.
-func TestRecomputeCapRefuses(t *testing.T) {
+// With every recompute slot taken, an edit is refused with "retry", not queued.
+func TestRecomputeCapRefusesWhenFull(t *testing.T) {
 	for i := 0; i < cap(recomputeSlots); i++ {
 		recomputeSlots <- struct{}{}
 	}
@@ -19,13 +19,14 @@ func TestRecomputeCapRefuses(t *testing.T) {
 		}
 	}()
 	_, err := acquireRecompute(context.Background())
-	if r, ok := refusal.As(err); !ok || r.RuleID != "R61.recompute-busy" {
-		t.Fatalf("want R61.recompute-busy, got %v", err)
+	if r, ok := refusal.As(err); !ok || r.RuleID != refusal.RecomputeBusy {
+		t.Fatalf("want %s, got %v", refusal.RecomputeBusy, err)
 	}
 }
 
-// C12: entries carry their generation, and the trail is capped.
-func TestAuditGenerationAndCap(t *testing.T) {
+// Audit entries carry their generation, and the trail is capped, dropping
+// the oldest entries first.
+func TestAuditStampsGenerationAndDropsOldest(t *testing.T) {
 	s := &model.State{}
 	s.Meta.Generation = 2
 	for i := 0; i < model.MaxAuditEntries+3; i++ {

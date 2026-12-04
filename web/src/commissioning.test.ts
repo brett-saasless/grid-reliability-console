@@ -3,13 +3,51 @@ import { DAY, buildingReadiness, nextToEnergize, owedBy, testOutcome, type Outco
 import type { Building, EvidenceRecord, Requirement } from "./types";
 
 const asOf = Date.UTC(2026, 9, 12);
-const b: Building = { id: "B-1", siteId: "S", name: "DH1", itLoadMW: 50, mechLoadMW: 20, bessPowerMW: 75, bessDurationH: 4, status: "commissioning", energizeAtMs: asOf + 100 * DAY };
-const req = (id: string, type: string, dueInDays?: number, owner?: string, ownerKind?: string): Requirement => ({
-  id, text: `${type} test for B-1`, evidenceType: type, buildingId: "B-1", source: "", owner, ownerKind, dueAtMs: dueInDays === undefined ? undefined : asOf + dueInDays * DAY,
+const b: Building = {
+  id: "B-1",
+  siteId: "S",
+  name: "DH1",
+  itLoadMW: 50,
+  mechLoadMW: 20,
+  bessPowerMW: 75,
+  bessDurationH: 4,
+  status: "commissioning",
+  energizeAtMs: asOf + 100 * DAY,
+};
+const req = (
+  id: string,
+  type: string,
+  dueInDays?: number,
+  owner?: string,
+  ownerKind?: string,
+): Requirement => ({
+  id,
+  text: `${type} test for B-1`,
+  evidenceType: type,
+  buildingId: "B-1",
+  source: "",
+  owner,
+  ownerKind,
+  dueAtMs: dueInDays === undefined ? undefined : asOf + dueInDays * DAY,
 });
 const traces = new Set(["TR-1"]);
-const rec = (type: string, result: string, daysAgo: number, traced = true, provenance = "seeded"): EvidenceRecord => ({
-  id: `EV-${type}-${daysAgo}`, type, buildingId: "B-1", title: "", dateMs: asOf - daysAgo * DAY, result, provenance, traceId: traced ? "TR-1" : undefined, ucaIds: [], assertionIds: [],
+const rec = (
+  type: string,
+  result: string,
+  daysAgo: number,
+  traced = true,
+  provenance = "seeded",
+): EvidenceRecord => ({
+  id: `EV-${type}-${daysAgo}`,
+  type,
+  buildingId: "B-1",
+  title: "",
+  dateMs: asOf - daysAgo * DAY,
+  result,
+  provenance,
+  traceId: traced ? "TR-1" : undefined,
+  ucaIds: [],
+  assertionIds: [],
 });
 const all = (o: Outcome, ...rs: Requirement[]) => new Map(rs.map((r) => [r.id, o]));
 
@@ -24,13 +62,28 @@ describe("testOutcome", () => {
   });
   it("never passes a test on a hand-typed pass", () => {
     expect(testOutcome(r, [rec("full-load", "pass", 1, false, "hand-entered")], traces)).toBe("unverified");
-    expect(testOutcome(r, [rec("full-load", "recorded", 3), rec("full-load", "pass", 1, false, "hand-entered")], traces)).toBe("pending");
+    expect(
+      testOutcome(
+        r,
+        [rec("full-load", "recorded", 3), rec("full-load", "pass", 1, false, "hand-entered")],
+        traces,
+      ),
+    ).toBe("pending");
   });
   it("does not let a newer hand-typed pass hide an older traced fail", () => {
-    expect(testOutcome(r, [rec("full-load", "fail", 5), rec("full-load", "pass", 1, false, "hand-entered")], traces)).toBe("failed");
+    expect(
+      testOutcome(
+        r,
+        [rec("full-load", "fail", 5), rec("full-load", "pass", 1, false, "hand-entered")],
+        traces,
+      ),
+    ).toBe("failed");
   });
   it("does not count an unconfirmed import or a missing trace", () => {
-    const unconfirmed = { ...rec("full-load", "pass", 1, true, "imported"), confirmation: { state: "imported-unconfirmed" } };
+    const unconfirmed = {
+      ...rec("full-load", "pass", 1, true, "imported"),
+      confirmation: { state: "imported-unconfirmed" },
+    };
     expect(testOutcome(r, [unconfirmed], traces)).toBe("unverified");
     expect(testOutcome(r, [rec("full-load", "pass", 1)], new Set())).toBe("unverified");
   });
@@ -53,7 +106,15 @@ describe("buildingReadiness", () => {
   });
   it("blocks on a failed test and names it", () => {
     const rs = [req("RQ-1", "full-load", 30), req("RQ-2", "no-load", 30)];
-    const rd = buildingReadiness(b, rs, new Map<string, Outcome>([["RQ-1", "failed"], ["RQ-2", "passed"]]), asOf);
+    const rd = buildingReadiness(
+      b,
+      rs,
+      new Map<string, Outcome>([
+        ["RQ-1", "failed"],
+        ["RQ-2", "passed"],
+      ]),
+      asOf,
+    );
     expect(rd.verdict).toBe("blocked");
     expect(rd.reasons.join(" ")).toContain("full-load test");
   });
@@ -103,14 +164,29 @@ describe("nextToEnergize", () => {
 
 describe("owedBy", () => {
   it("leaves out passed tests and never gives an unassigned test another owner's kind", () => {
-    const rs = [req("RQ-1", "a", 10, "Acme (fictional)", "supplier"), req("RQ-2", "b", 10), req("RQ-3", "c", 10, "Acme (fictional)", "supplier")];
-    const out = owedBy(rs, new Map<string, Outcome>([["RQ-1", "missing"], ["RQ-2", "missing"], ["RQ-3", "passed"]]), asOf);
+    const rs = [
+      req("RQ-1", "a", 10, "Acme (fictional)", "supplier"),
+      req("RQ-2", "b", 10),
+      req("RQ-3", "c", 10, "Acme (fictional)", "supplier"),
+    ];
+    const out = owedBy(
+      rs,
+      new Map<string, Outcome>([
+        ["RQ-1", "missing"],
+        ["RQ-2", "missing"],
+        ["RQ-3", "passed"],
+      ]),
+      asOf,
+    );
     expect(out).toHaveLength(2);
     expect(out.find((o) => o.owner === "unassigned")?.kind).toBe("");
     expect(out.find((o) => o.owner === "Acme (fictional)")?.open.map((r) => r.id)).toEqual(["RQ-1"]);
   });
   it("puts owners with overdue tests first", () => {
-    const rs = [req("RQ-1", "a", 30, "Late Co", "contractor"), req("RQ-2", "b", -3, "Early Co", "contractor")];
+    const rs = [
+      req("RQ-1", "a", 30, "Late Co", "contractor"),
+      req("RQ-2", "b", -3, "Early Co", "contractor"),
+    ];
     expect(owedBy(rs, all("missing", ...rs), asOf)[0].owner).toBe("Early Co");
   });
 });

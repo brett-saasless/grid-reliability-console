@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Persona names are chosen by the app, never typed (security decision D2,
-// brief R62). Each name starts with the same letter as its role, and an
+// Persona names are chosen by the app, never typed, so the store holds no
+// personal data. Each name starts with the same letter as its role, and an
 // evaluator-added persona is named by the same rule, so the store holds no
 // real names.
 var personaNames = map[string][]string{
@@ -57,7 +57,7 @@ func ValidPersonaName(name, role string) bool {
 // have chosen, and rewrites each place a persona's name is recorded (tier
 // confirmations, record confirmations, GameDay sign-offs and results, audit
 // entries) to match, so no typed name survives an import or an older
-// workspace file (D2). A recorded name whose persona no longer exists becomes
+// workspace file. A recorded name whose persona no longer exists becomes
 // "former persona". It returns how many personas were renamed.
 func NormalizePersonaNames(s *State) int {
 	renamed := 0

@@ -1,6 +1,9 @@
 package model
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // Trace is columnar time-series data. T is milliseconds since trace start;
 // values use sample-and-hold semantics between samples.
@@ -20,7 +23,8 @@ func NewTrace(id string, units map[string]string) *Trace {
 	return &Trace{ID: id, Channels: ch, Units: units}
 }
 
-// Append adds one sample. Every channel must be supplied.
+// Append adds one sample. A channel missing from vals is recorded as 0,
+// so callers should supply every channel.
 func (t *Trace) Append(ms int64, vals map[string]float64) {
 	t.T = append(t.T, ms)
 	for k := range t.Channels {
@@ -55,14 +59,7 @@ func (t *Trace) At(ch string, ms int64) (float64, bool) {
 	if !ok || len(t.T) == 0 || ms < t.T[0] {
 		return 0, false
 	}
-	lo, hi := 0, len(t.T)-1
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if t.T[mid] <= ms {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	return v[lo], true
+	// The sample in force is the last one at or before ms.
+	i := sort.Search(len(t.T), func(k int) bool { return t.T[k] > ms }) - 1
+	return v[i], true
 }

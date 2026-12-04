@@ -1,5 +1,5 @@
 // Package assert evaluates temporal hazard assertions against traces, never a
-// live stream (brief R21). Every assertion has one shape:
+// live stream. Every assertion has one shape:
 //
 //	whenever TRIGGER becomes true at t0, there is a t1 in [t0, t0+delay]
 //	such that RESPONSE holds at every instant of [t1, t1+hold].
@@ -13,6 +13,7 @@ package assert
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"gridrc/internal/model"
@@ -45,6 +46,15 @@ func DelayBound(a *model.Assertion, params map[string]float64) float64 {
 	return a.DelayBoundMs
 }
 
+// factor is the scale applied to a referenced signal; zero means unscaled.
+func factor(c model.Condition) float64 {
+	if c.Factor == 0 {
+		return 1
+	}
+	return c.Factor
+}
+
+// rhs is the right-hand side of condition c at sample i.
 func rhs(c model.Condition, tr *model.Trace, i int, params map[string]float64) (float64, error) {
 	switch {
 	case c.SignalRef != "":
@@ -52,11 +62,7 @@ func rhs(c model.Condition, tr *model.Trace, i int, params map[string]float64) (
 		if !ok {
 			return 0, fmt.Errorf("trace has no channel %q", c.SignalRef)
 		}
-		f := c.Factor
-		if f == 0 {
-			f = 1
-		}
-		return f*ch[i] + c.Offset, nil
+		return factor(c)*ch[i] + c.Offset, nil
 	case c.ParamRef != "":
 		v, ok := params[c.ParamRef]
 		if !ok {
@@ -68,24 +74,30 @@ func rhs(c model.Condition, tr *model.Trace, i int, params map[string]float64) (
 	}
 }
 
-func compare(op string, a, b float64) bool {
+// comparator returns the comparison for op, or false for an unknown op.
+func comparator(op string) (func(a, b float64) bool, bool) {
 	switch op {
 	case "<=":
-		return a <= b
+		return func(a, b float64) bool { return a <= b }, true
 	case ">=":
-		return a >= b
+		return func(a, b float64) bool { return a >= b }, true
 	case "<":
-		return a < b
+		return func(a, b float64) bool { return a < b }, true
 	case ">":
-		return a > b
+		return func(a, b float64) bool { return a > b }, true
 	}
-	return false
+	return nil, false
 }
 
+// truth evaluates condition c at every sample of tr.
 func truth(c model.Condition, tr *model.Trace, params map[string]float64) ([]bool, error) {
 	ch, ok := tr.Channels[c.Signal]
 	if !ok {
 		return nil, fmt.Errorf("trace has no channel %q", c.Signal)
+	}
+	cmp, ok := comparator(c.Op)
+	if !ok {
+		return nil, fmt.Errorf("unknown comparison %q", c.Op)
 	}
 	out := make([]bool, len(tr.T))
 	for i := range out {
@@ -93,7 +105,7 @@ func truth(c model.Condition, tr *model.Trace, params map[string]float64) ([]boo
 		if err != nil {
 			return nil, err
 		}
-		out[i] = compare(c.Op, ch[i], r)
+		out[i] = cmp(ch[i], r)
 	}
 	return out, nil
 }
@@ -179,6 +191,8 @@ func Evaluate(a *model.Assertion, tr *model.Trace, params map[string]float64) (R
 	return res, nil
 }
 
+// satViol returns a value that satisfies "x op v" and one that violates it,
+// 10 % of |v| (at least 1) either side of the threshold.
 func satViol(op string, v float64) (sat, viol float64) {
 	d := math.Max(1, math.Abs(v)*0.1)
 	switch op {
@@ -190,26 +204,23 @@ func satViol(op string, v float64) (sat, viol float64) {
 }
 
 // SelfTraces synthesises the known-good and known-bad traces for an
-// assertion (brief R21). The good trace answers the trigger halfway through
+// assertion. The good trace answers the trigger halfway through
 // the delay bound and holds past the hold time; the bad trace never answers.
 func SelfTraces(a *model.Assertion, params map[string]float64) (good, bad *model.Trace) {
 	const refLevel = 100.0
 	delay := int64(math.Round(DelayBound(a, params)))
 	hold := int64(math.Round(a.HoldMs))
-	units := map[string]string{a.Trigger.Signal: "synthetic", a.Response.Signal: "synthetic"}
+	chanUnits := map[string]string{a.Trigger.Signal: "synthetic", a.Response.Signal: "synthetic"}
 	for _, c := range []model.Condition{a.Trigger, a.Response} {
 		if c.SignalRef != "" {
-			units[c.SignalRef] = "synthetic"
+			chanUnits[c.SignalRef] = "synthetic"
 		}
 	}
+	// rv is the condition's threshold with every referenced signal held at refLevel.
 	rv := func(c model.Condition) float64 {
 		switch {
 		case c.SignalRef != "":
-			f := c.Factor
-			if f == 0 {
-				f = 1
-			}
-			return f*refLevel + c.Offset
+			return factor(c)*refLevel + c.Offset
 		case c.ParamRef != "":
 			return params[c.ParamRef] + c.Offset
 		}
@@ -218,12 +229,12 @@ func SelfTraces(a *model.Assertion, params map[string]float64) (good, bad *model
 	tSat, tViol := satViol(a.Trigger.Op, rv(a.Trigger))
 	rSat, rViol := satViol(a.Response.Op, rv(a.Response))
 	build := func(id string, answer bool) *model.Trace {
-		tr := model.NewTrace(id, units)
+		tr := model.NewTrace(id, chanUnits)
 		t0 := int64(1000)
 		tAns := t0 + delay/2
 		tEnd := t0 + delay + hold + 1000
 		times := []int64{0, t0, tAns, tEnd}
-		sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+		slices.Sort(times)
 		last := int64(-1)
 		for _, ms := range times {
 			if ms == last {
@@ -231,7 +242,7 @@ func SelfTraces(a *model.Assertion, params map[string]float64) (good, bad *model
 			}
 			last = ms
 			vals := map[string]float64{}
-			for ch := range units {
+			for ch := range chanUnits {
 				vals[ch] = refLevel
 			}
 			vals[a.Trigger.Signal] = tViol

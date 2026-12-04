@@ -7,10 +7,10 @@ import (
 	"gridrc/internal/model"
 )
 
-var units = map[string]string{"trig": "bool", "resp": "MW"}
+var testUnits = map[string]string{"trig": "bool", "resp": "MW"}
 
 func mk(samples [][3]float64) *model.Trace {
-	tr := model.NewTrace("t", units)
+	tr := model.NewTrace("t", testUnits)
 	for _, s := range samples {
 		tr.Append(int64(s[0]), map[string]float64{"trig": s[1], "resp": s[2]})
 	}

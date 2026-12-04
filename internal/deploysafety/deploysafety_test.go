@@ -24,13 +24,13 @@ func TestHoldSlowAndClear(t *testing.T) {
 	}
 	s.Live[0].SoCPercent = 40
 	_, err := Decide(Evaluate(s, budgets), "SVC-1")
-	if r, ok := refusal.As(err); !ok || r.RuleID != "R29.soc-floor" {
+	if r, ok := refusal.As(err); !ok || r.RuleID != refusal.DeploySOCFloor {
 		t.Fatalf("below floor holds: %v", err)
 	}
 	s.Live[0].SoCPercent = 78
 	s.GridEvents = []*model.GridEvent{{ID: "EVT-1", Title: "DR", Active: true}}
 	_, err = Decide(Evaluate(s, budgets), "SVC-1")
-	if r, ok := refusal.As(err); !ok || r.RuleID != "R29.dr-event" {
+	if r, ok := refusal.As(err); !ok || r.RuleID != refusal.DeployDREvent {
 		t.Fatalf("DR holds: %v", err)
 	}
 }

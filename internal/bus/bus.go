@@ -1,5 +1,7 @@
 // Package bus runs the embedded NATS server: a real NATS server in-process
-// with no network listener, core NATS only (brief R54).
+// with no network listener, core NATS only (no JetStream). Simulator
+// setpoints, acks and telemetry, and workspace change events, all travel
+// over it.
 package bus
 
 import (
@@ -45,7 +47,8 @@ func (b *Bus) Connect(name string) (*nats.Conn, error) {
 	return nc, nil
 }
 
-// Listening reports whether the server has any client listener; always false.
+// Listening reports whether the server opened a client network listener.
+// Start configures it never to, and tests use this to prove it.
 func (b *Bus) Listening() bool { return b.srv.Addr() != nil }
 
 // Shutdown stops the server.
@@ -54,7 +57,8 @@ func (b *Bus) Shutdown() {
 	b.srv.WaitForShutdown()
 }
 
-// Subject returns a workspace-scoped subject (one prefix per workspace, R54).
+// Subject returns a workspace-scoped subject. Each workspace has its own
+// prefix, so one workspace never sees another's messages.
 func Subject(workspaceID, rest string) string {
 	return "ws." + workspaceID + "." + rest
 }

@@ -10,14 +10,14 @@ import (
 	"strings"
 )
 
-// Import and edit bounds, sized to the seed (security decision D12). The
+// Import and edit bounds, sized to the seed. The
 // seed's largest kind holds 17 entities and its longest link list 6 ids, so
 // these leave room for real editing while keeping one workspace's recompute
 // small enough to share a machine.
 const (
 	// MaxEntitiesPerKind caps every entity kind in a workspace.
 	MaxEntitiesPerKind = 200
-	// MaxSLOs caps SLOs lower: each new SLO text costs a validator child (D15).
+	// MaxSLOs caps SLOs lower: each new SLO text costs a validator child.
 	MaxSLOs = 20
 	// MaxLinksPerList caps every list of linked ids on one entity (fan-out).
 	MaxLinksPerList = 64
@@ -44,7 +44,7 @@ func FanOut(e any) (field string, n int, over bool) {
 		return "", 0, false
 	}
 	t := v.Type()
-	for i := 0; i < t.NumField(); i++ {
+	for i := range t.NumField() {
 		f := t.Field(i)
 		if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.String {
 			continue

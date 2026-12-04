@@ -1,10 +1,20 @@
 // Package evidence computes commissioning and ride-through evidence coverage
-// against the requirement checklist (brief R28, R64). It shows evidence and
+// against the requirement checklist. It shows evidence and
 // coverage; it never claims "compliant".
 package evidence
 
 import (
+	"errors"
+
 	"gridrc/internal/model"
+)
+
+// Requirement coverage states.
+const (
+	StateEvidenced            = "evidenced"
+	StateUnverifiedOnly       = "unverified-only"
+	StateAwaitingConfirmation = "awaiting-confirmation"
+	StateGap                  = "gap"
 )
 
 // RequirementStatus is the coverage of one checklist line.
@@ -39,7 +49,7 @@ func TraceBearing(s *model.State, e *model.EvidenceRecord) bool {
 func Compute(s *model.State) Coverage {
 	var c Coverage
 	for _, r := range s.Requirements {
-		st := RequirementStatus{RequirementID: r.ID, State: "gap"}
+		st := RequirementStatus{RequirementID: r.ID, State: StateGap}
 		awaiting, unverified := false, false
 		for _, e := range s.Evidence {
 			if e.Type != r.EvidenceType || e.BuildingID != r.BuildingID {
@@ -48,25 +58,25 @@ func Compute(s *model.State) Coverage {
 			st.RecordIDs = append(st.RecordIDs, e.ID)
 			switch {
 			case TraceBearing(s, e):
-				st.State = "evidenced"
+				st.State = StateEvidenced
 			case e.Confirmation != nil && e.Confirmation.State == model.ConfImportedUnconfirmed:
 				awaiting = true
 			default:
 				unverified = true
 			}
 		}
-		if st.State != "evidenced" {
+		if st.State != StateEvidenced {
 			switch {
 			case awaiting:
-				st.State = "awaiting-confirmation"
+				st.State = StateAwaitingConfirmation
 			case unverified:
-				st.State = "unverified-only"
+				st.State = StateUnverifiedOnly
 			}
 		}
 		switch st.State {
-		case "evidenced":
+		case StateEvidenced:
 			c.Evidenced++
-		case "gap":
+		case StateGap:
 			c.Gaps++
 		default:
 			c.Unverified++
@@ -77,31 +87,38 @@ func Compute(s *model.State) Coverage {
 	return c
 }
 
+// Confirming is a record that can satisfy the fidelity gate.
+type Confirming struct {
+	TraceID      string
+	UCAIDs       []string
+	AssertionIDs []string
+}
+
 // ConfirmingRecord resolves a record ID (evidence or GameDay) that may
-// satisfy the fidelity gate, and reports whether it is trace-bearing and
-// confirmed (brief R23, R64).
-func ConfirmingRecord(s *model.State, id string) (traceID string, ucaIDs, assertionIDs []string, ok bool, why string) {
+// satisfy the fidelity gate. The error says, in words for the person
+// promoting, why a record that is not trace-bearing and confirmed does not.
+func ConfirmingRecord(s *model.State, id string) (Confirming, error) {
 	if e := s.EvidenceRecord(id); e != nil {
 		if !TraceBearing(s, e) {
 			if e.Provenance == model.ProvHandEntered || e.TraceID == "" {
-				return "", nil, nil, false, id + " is unverified evidence (hand-entered or no trace) and never satisfies the gate"
+				return Confirming{}, errors.New(id + " is unverified evidence (hand-entered or no trace) and never satisfies the gate")
 			}
-			return "", nil, nil, false, id + " is imported and unconfirmed; a correctly-roled persona must confirm it first"
+			return Confirming{}, errors.New(id + " is imported and unconfirmed; a correctly-roled persona must confirm it first")
 		}
-		return e.TraceID, e.UCAIDs, e.AssertionIDs, true, ""
+		return Confirming{TraceID: e.TraceID, UCAIDs: e.UCAIDs, AssertionIDs: e.AssertionIDs}, nil
 	}
 	if g := s.GameDay(id); g != nil {
 		r := g.Result
 		if r == nil {
-			return "", nil, nil, false, id + " has no results record"
+			return Confirming{}, errors.New(id + " has no results record")
 		}
 		if r.TraceID == "" || r.Provenance == model.ProvHandEntered || s.Trace(r.TraceID) == nil {
-			return "", nil, nil, false, id + " result is unverified evidence (hand-entered, no trace) and never satisfies the gate"
+			return Confirming{}, errors.New(id + " result is unverified evidence (hand-entered, no trace) and never satisfies the gate")
 		}
 		if r.Confirmation != nil && r.Confirmation.State != model.ConfConfirmed {
-			return "", nil, nil, false, id + " result is imported and unconfirmed; a correctly-roled persona must confirm it first"
+			return Confirming{}, errors.New(id + " result is imported and unconfirmed; a correctly-roled persona must confirm it first")
 		}
-		return r.TraceID, g.UCAIDs, g.AssertionIDs, true, ""
+		return Confirming{TraceID: r.TraceID, UCAIDs: g.UCAIDs, AssertionIDs: g.AssertionIDs}, nil
 	}
-	return "", nil, nil, false, id + " is not an evidence record or GameDay"
+	return Confirming{}, errors.New(id + " is not an evidence record or GameDay")
 }

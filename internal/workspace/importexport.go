@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,12 +18,14 @@ import (
 	"gridrc/internal/designofrecord"
 	"gridrc/internal/evidence"
 	"gridrc/internal/model"
+	"gridrc/internal/recompute"
 	"gridrc/internal/refusal"
 	"gridrc/internal/tiers"
 	"gridrc/specs"
 )
 
-// Bundle is the versioned seed / import / export format (brief R35, R50).
+// Bundle is the versioned file format shared by the seed, workspace export
+// and workspace import.
 type Bundle struct {
 	Format        string                  `json:"format"`
 	SchemaVersion int                     `json:"schemaVersion"`
@@ -30,22 +33,22 @@ type Bundle struct {
 	Traces        map[string]*model.Trace `json:"traces"`
 }
 
-// BundleFormat names the format.
+// BundleFormat is the value of Bundle.Format in every file this app writes.
 const BundleFormat = "gridrc-workspace"
 
 // ParseBundle decodes and checks a bundle's envelope.
 func ParseBundle(b []byte) (*Bundle, error) {
 	if err := model.CheckJSONDepth(b); err != nil {
-		return nil, refusal.Newf("R61.import-depth", "export a workspace from this app and import that file", "%v", err)
+		return nil, refusal.Newf(refusal.ImportDepth, "export a workspace from this app and import that file", "%v", err)
 	}
 	var bun Bundle
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&bun); err != nil {
-		return nil, refusal.Newf("R35.format", "export a workspace from this app and import that file", "not a workspace file: %v", err)
+		return nil, refusal.Newf(refusal.ImportFormat, "export a workspace from this app and import that file", "not a workspace file: %v", err)
 	}
 	if bun.Format != BundleFormat || bun.SchemaVersion != model.SchemaVersion || bun.State == nil {
-		return nil, refusal.Newf("R35.schema-version", fmt.Sprintf("use a %s file with schemaVersion %d", BundleFormat, model.SchemaVersion),
+		return nil, refusal.Newf(refusal.ImportSchemaVersion, fmt.Sprintf("use a %s file with schemaVersion %d", BundleFormat, model.SchemaVersion),
 			"file format %q schemaVersion %d is not supported", bun.Format, bun.SchemaVersion)
 	}
 	if bun.Traces == nil {
@@ -53,17 +56,17 @@ func ParseBundle(b []byte) (*Bundle, error) {
 	}
 	for id, t := range bun.Traces {
 		if !traceIDPattern.MatchString(id) {
-			return nil, refusal.Newf("R64.trace-id", "export from this app: trace ids look like TR-1", "trace id %q is not a valid id", id)
+			return nil, refusal.Newf(refusal.TraceID, "export from this app: trace ids look like TR-1", "trace id %q is not a valid id", id)
 		}
 		if err := t.Validate(); err != nil {
-			return nil, refusal.Newf("R64.trace", "fix the trace data", "trace %s: %v", id, err)
+			return nil, refusal.Newf(refusal.TraceInvalid, "fix the trace data", "trace %s: %v", id, err)
 		}
 	}
 	return &bun, nil
 }
 
-// traceIDPattern is #ID from specs/entities.cue: trace ids reach download
-// filenames and storage keys, so a file cannot choose arbitrary ones (C2).
+// traceIDPattern is #ID from specs/entities.cue. Trace ids reach download
+// filenames and storage keys, so an imported file cannot choose arbitrary ones.
 var traceIDPattern = regexp.MustCompile(`^[A-Z]+-[A-Za-z0-9-]+$`)
 
 // Export returns the workspace as a bundle with seeded and imported trace data.
@@ -98,7 +101,7 @@ func WriteBundle(out io.Writer, bun *Bundle) error {
 	for id := range bun.Traces {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	for i, id := range ids {
 		k, _ := json.Marshal(id)
 		v, err := json.Marshal(bun.Traces[id])
@@ -139,7 +142,7 @@ func (w *Workspace) validateAll(s *model.State, p *model.Persona) []*refusal.Ref
 		}
 		r, ok := refusal.As(err)
 		if !ok {
-			r = refusal.New("R35.row", err.Error(), "fix the row")
+			r = refusal.New(refusal.ImportRow, err.Error(), "fix the row")
 		}
 		if r.Target == "" {
 			r = r.With(target, r.Field)
@@ -148,14 +151,14 @@ func (w *Workspace) validateAll(s *model.State, p *model.Persona) []*refusal.Ref
 	}
 	for _, k := range model.Kinds {
 		if n, lim := len(s.List(k)), model.MaxEntities(k.Name); n > lim {
-			add(refusal.Newf("R61.import-count", fmt.Sprintf("keep %s entities to %d or fewer", k.Name, lim),
+			add(refusal.Newf(refusal.ImportCount, fmt.Sprintf("keep %s entities to %d or fewer", k.Name, lim),
 				"%d %s entities exceed the limit of %d", n, k.Name, lim), k.Name)
 			continue
 		}
 		for _, e := range s.List(k) {
 			id := reflect.ValueOf(e).Elem().FieldByName("ID").String()
 			if f, n, over := model.FanOut(e); over {
-				add(refusal.Newf("R61.import-fanout", fmt.Sprintf("link at most %d ids from one list", model.MaxLinksPerList),
+				add(refusal.Newf(refusal.ImportFanout, fmt.Sprintf("link at most %d ids from one list", model.MaxLinksPerList),
 					"%s links %d ids in %s", id, n, f).With(id, f), id)
 				continue
 			}
@@ -179,11 +182,11 @@ func (w *Workspace) validateAll(s *model.State, p *model.Persona) []*refusal.Ref
 		manager = manager || CanEdit(ps.Role, model.AreaWorkspace)
 	}
 	if !manager {
-		add(refusal.New("R62.last-manager", "the file has no persona that can manage the workspace", "give at least one persona the SRE or Infra role"), "personas")
+		add(refusal.New(refusal.LastManager, "the file has no persona that can manage the workspace", "give at least one persona the SRE or Infra role"), "personas")
 	}
 	for _, ps := range s.Personas {
 		if !model.Contains(model.Roles, ps.Role) {
-			add(refusal.Newf("R62.role", "choose one of the roles: "+strings.Join(model.Roles, ", "), "%s: %q is not a role", ps.ID, ps.Role), ps.ID)
+			add(refusal.Newf(refusal.PersonaRole, "choose one of the roles: "+strings.Join(model.Roles, ", "), "%s: %q is not a role", ps.ID, ps.Role), ps.ID)
 		}
 	}
 	if len(out) == 0 {
@@ -195,7 +198,8 @@ func (w *Workspace) validateAll(s *model.State, p *model.Persona) []*refusal.Ref
 // Import replaces the workspace content with a bundle after running the same
 // validation and safety rules as the UI on every row. It is atomic: if any
 // row is refused, nothing is applied and every refused row is listed.
-// Imported confirmations arrive as "imported, unconfirmed" (brief R62).
+// Imported confirmations arrive as "imported, unconfirmed", so a file cannot
+// carry a human sign-off into the workspace.
 func (w *Workspace) Import(ctx context.Context, p *model.Persona, bun *Bundle) (*Outcome, error) {
 	if err := checkRight(p, model.AreaWorkspace, "import"); err != nil {
 		return nil, err
@@ -211,13 +215,13 @@ func (w *Workspace) Import(ctx context.Context, p *model.Persona, bun *Bundle) (
 			in.Meta.PlanAsOfMs = planAsOf // the file's plan keeps its own "today"
 		}
 		// An import replaces every entity, as a reset does, so ids from before
-		// it are about different things: start a new audit generation (C12).
+		// it are about different things: start a new audit generation.
 		in.Meta.Generation++
 		in.Audit = s.Audit
 		if len(in.Personas) == 0 {
 			in.Personas = s.Personas
 		}
-		// Typed names in the file are replaced, never stored (D2).
+		// Typed persona names in the file are replaced, never stored.
 		renamed := model.NormalizePersonaNames(in)
 		for _, ls := range in.LossScenarios {
 			if ls.Tier != nil && ls.Tier.State == model.ConfConfirmed {
@@ -243,18 +247,18 @@ func (w *Workspace) Import(ctx context.Context, p *model.Persona, bun *Bundle) (
 				t.Provenance = model.ProvImported
 			}
 			if bun.Traces[t.ID] == nil {
-				return refusal.Newf("R64.trace-missing", "include the trace data in the file", "trace %s has metadata but no samples", t.ID)
+				return refusal.Newf(refusal.TraceMissing, "include the trace data in the file", "trace %s has metadata but no samples", t.ID)
 			}
 		}
 		if len(in.Versions) == 0 {
-			return refusal.New("R65.no-version", "the file has no design-of-record version", "export from this app to get a complete file")
+			return refusal.New(refusal.ImportNoVersion, "the file has no design-of-record version", "export from this app to get a complete file")
 		}
 		if refused := w.validateAll(in, p); len(refused) > 0 {
 			return &ErrImportRefused{Report: ImportReport{Refused: refused}}
 		}
 		for id, t := range bun.Traces {
 			if in.Trace(id) == nil {
-				return refusal.Newf("R64.trace-orphan", "include the trace's metadata, or drop its samples", "trace samples %s have no trace record in the file", id)
+				return refusal.Newf(refusal.TraceOrphan, "include the trace's metadata, or drop its samples", "trace samples %s have no trace record in the file", id)
 			}
 			nt[id] = t
 		}
@@ -271,12 +275,12 @@ func (w *Workspace) Import(ctx context.Context, p *model.Persona, bun *Bundle) (
 
 func bundleIsSeed(b *Bundle) bool { return b.State.Meta.ID == "seed" }
 
-// ExportCSV renders one kind as CSV (tables only, Q1-EN-06). Non-scalar
-// fields are JSON-encoded in their cell.
+// ExportCSV renders one entity kind as a CSV table. Non-scalar fields are
+// JSON-encoded in their cell.
 func (w *Workspace) ExportCSV(kindName string) ([]byte, error) {
-	k, ok := model.KindByName(kindName)
-	if !ok {
-		return nil, refusal.Newf("R33.kind", "use an entity kind", "%q is not an entity kind", kindName)
+	k, err := kindByName(kindName)
+	if err != nil {
+		return nil, err
 	}
 	w.mu.Lock()
 	items := w.state.Clone().List(k)
@@ -297,11 +301,17 @@ func (w *Workspace) ExportCSV(kindName string) ([]byte, error) {
 	for c := range cols {
 		header = append(header, c)
 	}
-	sort.Slice(header, func(i, j int) bool {
-		if header[i] == "id" || header[j] == "id" {
-			return header[i] == "id"
+	// "id" first, then the rest alphabetically.
+	slices.SortFunc(header, func(a, b string) int {
+		switch {
+		case a == b:
+			return 0
+		case a == "id":
+			return -1
+		case b == "id":
+			return 1
 		}
-		return header[i] < header[j]
+		return strings.Compare(a, b)
 	})
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
@@ -320,7 +330,10 @@ func (w *Workspace) ExportCSV(kindName string) ([]byte, error) {
 			case bool:
 				rec[i] = strconv.FormatBool(v)
 			default:
-				b, _ := json.Marshal(v)
+				b, err := json.Marshal(v)
+				if err != nil {
+					return nil, fmt.Errorf("encode %s.%s: %w", kindName, c, err)
+				}
 				rec[i] = string(b)
 			}
 		}
@@ -335,9 +348,9 @@ func (w *Workspace) ExportCSV(kindName string) ([]byte, error) {
 // ImportCSV upserts rows of one kind through the same validation as a UI
 // edit; every refused row is listed and nothing is applied if any is refused.
 func (w *Workspace) ImportCSV(ctx context.Context, p *model.Persona, kindName string, data []byte) (*Outcome, error) {
-	k, ok := model.KindByName(kindName)
-	if !ok {
-		return nil, refusal.Newf("R33.kind", "use an entity kind", "%q is not an entity kind", kindName)
+	k, err := kindByName(kindName)
+	if err != nil {
+		return nil, err
 	}
 	if err := checkRight(p, model.AreaWorkspace, "import"); err != nil {
 		return nil, err
@@ -347,7 +360,7 @@ func (w *Workspace) ImportCSV(ctx context.Context, p *model.Persona, kindName st
 	}
 	recs, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
 	if err != nil || len(recs) < 1 {
-		return nil, refusal.Newf("R35.csv", "export a CSV from this table and edit that", "not a readable CSV: %v", err)
+		return nil, refusal.Newf(refusal.ImportCSV, "export a CSV from this table and edit that", "not a readable CSV: %v", err)
 	}
 	header := recs[0]
 	now := w.deps.Clock.NowMs()
@@ -379,32 +392,25 @@ func (w *Workspace) ImportCSV(ctx context.Context, p *model.Persona, kindName st
 				m["id"] = id
 			}
 			base := template(s, k.Name, id)
-			if cur := s.Get(k, id); cur != nil {
-				base, _ = toMap(cur)
+			cur := s.Get(k, id)
+			if cur != nil {
+				curFields, err := toMap(cur)
+				if err != nil {
+					return fmt.Errorf("encode %s: %w", id, err)
+				}
+				base = curFields
 			}
 			for f, v := range m {
 				if why, sys := systemFields[k.Name][f]; sys && !reflect.DeepEqual(base[f], v) {
-					refused = append(refused, refusal.Newf("R33.system-field", why, "%s %s: %s is set by a domain action", rowRef, id, f).With(id, f))
+					refused = append(refused, refusal.Newf(refusal.SystemField, why, "%s %s: %s is set by a domain action", rowRef, id, f).With(id, f))
 					continue
 				}
 				base[f] = v
 			}
-			next, err := decodeStrict(s, k, base)
-			if err != nil {
-				refused = append(refused, refusal.Newf("SPEC."+k.Name+".shape", "use the column types of an export", "%s %s: %v", rowRef, id, err).With(id, ""))
-				continue
-			}
-			if err := w.kindHooks(s, k, s.Get(k, id), next, p, nil); err != nil {
+			if err := w.saveEntity(s, p, k, id, cur, base, nil); err != nil {
 				r, _ := refusal.As(err)
 				refused = append(refused, prefixRow(r, err, rowRef, id))
-				continue
 			}
-			if err := w.deps.Specs.ValidateEntity(k.Def, next); err != nil {
-				r, _ := refusal.As(err)
-				refused = append(refused, prefixRow(r, err, rowRef, id))
-				continue
-			}
-			s.Put(k, next)
 		}
 		if len(refused) == 0 {
 			if err := Invariants(w.deps.Specs, s); err != nil {
@@ -424,8 +430,9 @@ func (w *Workspace) ImportCSV(ctx context.Context, p *model.Persona, kindName st
 const csvFormulaStart = "=+-@\t\r"
 
 // csvSafe prefixes a text cell a spreadsheet would run as a formula with a
-// single quote (D13). Only text cells: numbers are written by the float case
-// and a negative number stays a number. A cell already starting with a quote
+// single quote, so opening an export cannot run a formula. Only text cells
+// are escaped: numbers are written by the float case, and a negative number
+// stays a number. A cell already starting with a quote
 // gets one more, so csvUnescape can tell the two apart. JSON export is the
 // lossless format of record.
 func csvSafe(v string) string {
@@ -443,9 +450,11 @@ func csvUnescape(v string) string {
 	return v
 }
 
+// prefixRow returns a copy of r, or of a generic refusal wrapping err when r
+// is nil, whose message names the CSV row and id it came from.
 func prefixRow(r *refusal.Refusal, err error, rowRef, id string) *refusal.Refusal {
 	if r == nil {
-		r = refusal.New("R35.row", err.Error(), "fix the row")
+		r = refusal.New(refusal.ImportRow, err.Error(), "fix the row")
 	}
 	c := *r
 	c.Message = rowRef + " " + id + ": " + c.Message
@@ -455,7 +464,8 @@ func prefixRow(r *refusal.Refusal, err error, rowRef, id string) *refusal.Refusa
 	return &c
 }
 
-// TraceImport is a trace-bearing record arriving from outside (brief R64).
+// TraceImport is a trace-bearing record arriving from outside, such as a
+// commissioning test or a GameDay capture.
 type TraceImport struct {
 	Title        string   `json:"title"`
 	Format       string   `json:"format"` // json | csv | comtrade
@@ -500,7 +510,7 @@ func (w *Workspace) ImportTrace(ctx context.Context, p *model.Persona, ti TraceI
 		err = fmt.Errorf("trace has no samples")
 	}
 	if err != nil {
-		return nil, refusal.Newf("R64.trace", "provide time-series samples with a unit per channel", "trace import: %v", err)
+		return nil, refusal.Newf(refusal.TraceInvalid, "provide time-series samples with a unit per channel", "trace import: %v", err)
 	}
 	now := w.deps.Clock.NowMs()
 	var recID string
@@ -514,7 +524,7 @@ func (w *Workspace) ImportTrace(ctx context.Context, p *model.Persona, ti TraceI
 		for c := range tr.Channels {
 			chs = append(chs, c)
 		}
-		sort.Strings(chs)
+		slices.Sort(chs)
 		title := ti.Title
 		if title == "" {
 			title = "Imported trace"
@@ -527,10 +537,10 @@ func (w *Workspace) ImportTrace(ctx context.Context, p *model.Persona, ti TraceI
 		if ti.GameDayID != "" {
 			g := s.GameDay(ti.GameDayID)
 			if g == nil {
-				return refusal.Newf("RI.gameday", "pick an existing GameDay", "%s does not exist", ti.GameDayID)
+				return refusal.Newf(refusal.NotFound, "pick an existing GameDay", "%s does not exist", ti.GameDayID)
 			}
 			if g.Status != "running" && g.Status != "completed" {
-				return refusal.Newf("R24.result-status", "start the GameDay before recording results", "%s is %s", g.ID, g.Status)
+				return refusal.Newf(refusal.GameDayResultStatus, "start the GameDay before recording results", "%s is %s", g.ID, g.Status)
 			}
 			g.Result = &model.GameDayResult{Provenance: model.ProvImported, TraceID: tid, Notes: title, Confirmation: conf}
 			g.Status = "completed"
@@ -554,6 +564,7 @@ func (w *Workspace) ImportTrace(ctx context.Context, p *model.Persona, ti TraceI
 	return out, err
 }
 
+// nonNil returns xs, or an empty slice when xs is nil, so JSON gets [].
 func nonNil(xs []string) []string {
 	if xs == nil {
 		return []string{}
@@ -562,7 +573,7 @@ func nonNil(xs []string) []string {
 }
 
 // Reset replaces the workspace database with the seed, atomically, keeping
-// the audit trail (D20).
+// the audit trail.
 func (w *Workspace) Reset(ctx context.Context, p *model.Persona) (*Outcome, error) {
 	if err := checkRight(p, model.AreaWorkspace, "reset"); err != nil {
 		return nil, err
@@ -579,32 +590,51 @@ func (w *Workspace) Reset(ctx context.Context, p *model.Persona) (*Outcome, erro
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.deleted {
-		return nil, refusal.New("R53.workspace", "this workspace was deleted", "start a new workspace")
+		return nil, refusal.New(refusal.WorkspaceNotFound, "this workspace was deleted", "start a new workspace")
 	}
 	s.Meta.ID, s.Meta.CreatedAtMs = w.state.Meta.ID, w.state.Meta.CreatedAtMs
 	s.Meta.Generation, s.Meta.AuditTrimmed = w.state.Meta.Generation+1, w.state.Meta.AuditTrimmed
-	// Reset replaces the data but keeps the audit trail, and logs itself (D20).
+	// Reset replaces the data but keeps the audit trail, and logs itself.
 	s.Audit = append([]*model.AuditEntry(nil), w.state.Audit...)
 	audit(s, w.deps.Clock.NowMs(), p, "reset", "workspace", "workspace reset to seed; audit trail kept")
+	// writeFresh renames a new file over w.path, so the open store must be
+	// closed first. If the write fails, the old file is untouched and is
+	// reopened, so the workspace keeps a working store.
 	if err := w.st.close(); err != nil {
 		return nil, fmt.Errorf("close before reset: %w", err)
 	}
 	if err := writeFresh(ctx, w.path, s, traces); err != nil {
-		return nil, err
+		return nil, w.reopenStoreLocked(ctx, err)
 	}
 	st, err := openStore(w.path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open after reset: %w", err)
 	}
+	// load primes the store's row hashes, so the next save writes only the
+	// rows that differ from the seed. The state it returns equals s.
 	if _, _, err := st.load(ctx); err != nil {
-		return nil, err
+		return nil, errors.Join(fmt.Errorf("load after reset: %w", err), st.close())
 	}
 	w.st, w.state, w.traces = st, s, traces
 	before := w.derived
-	w.derived = derive(w)
-	out := &Outcome{Changes: changesOrAll(before, w), Version: w.derived.HeadVersion, Summary: "workspace reset to seed"}
+	w.derived = recompute.Derive(w.state, w.deps.Specs, w.traceSource())
+	out := &Outcome{Changes: w.changesSince(before), Version: w.derived.HeadVersion, Summary: "workspace reset to seed"}
 	w.publish(Event{Type: "reset", Version: out.Version, Summary: out.Summary})
 	return out, nil
+}
+
+// reopenStoreLocked reopens the workspace file after a failed reset left it
+// unchanged, and returns cause joined with any error from reopening.
+func (w *Workspace) reopenStoreLocked(ctx context.Context, cause error) error {
+	st, err := openStore(w.path)
+	if err != nil {
+		return errors.Join(cause, fmt.Errorf("reopen after failed reset: %w", err))
+	}
+	if _, _, err := st.load(ctx); err != nil {
+		return errors.Join(cause, fmt.Errorf("reopen after failed reset: %w", err), st.close())
+	}
+	w.st = st
+	return cause
 }
 
 // ResetCounts says what a reset will replace, for the confirmation dialog.
@@ -614,14 +644,4 @@ func (w *Workspace) ResetCounts() map[string]int {
 	s := w.state
 	return map[string]int{"ucas": len(s.UCAs), "lossScenarios": len(s.LossScenarios), "experiments": len(s.Experiments),
 		"versions": len(s.Versions), "evidence": len(s.Evidence), "personas": len(s.Personas), "auditEntries": len(s.Audit)}
-}
-
-// HasBuilding reports whether a building exists (used by API validation).
-func HasBuilding(s *model.State, id string) bool {
-	for _, b := range s.Buildings {
-		if b.ID == id {
-			return true
-		}
-	}
-	return strings.TrimSpace(id) == ""
 }

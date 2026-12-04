@@ -1,4 +1,4 @@
-# One image: the Vite/React build embedded into a single Go binary (R42, R47).
+# One image: the Vite/React build embedded into a single static Go binary.
 FROM node:24-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./

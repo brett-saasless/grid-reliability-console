@@ -1,5 +1,6 @@
 // Package fixtures embeds the versioned seed fixture. fixtures/seed/*.json is
-// written only by cmd/seedgen or the in-app export (domain pack Q1-ST-05).
+// generated: regenerate it with `make seed` (cmd/seedgen) rather than editing
+// it by hand, and a test checks the committed copy is current.
 package fixtures
 
 import _ "embed"

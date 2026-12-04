@@ -1,10 +1,10 @@
-// Package sim is the chaos-twin simulator of a fictional campus building
-// (brief R18): building load, BESS, PCS, EMS/PLC points, the utility DR signal
-// and the owned dispatch path. It runs on a virtual clock with 1 ms
-// resolution, is deterministic for a given seed, and never reads wall time.
+// Package sim is the chaos-twin simulator of a fictional campus building:
+// building load, BESS, PCS, EMS/PLC points, the utility DR signal and the
+// owned dispatch path. It runs on a virtual clock with 1 ms resolution, is
+// deterministic for a given seed, and never reads wall time.
 //
 // Dispatch setpoints, acks and SoC telemetry travel over the embedded NATS
-// bus in lockstep with the virtual clock (brief R54): each message carries
+// bus in lockstep with the virtual clock: each message carries
 // its virtual delivery time, and the simulator drains exactly the messages it
 // published before advancing, so every timeout, ack deadline and retry is
 // measured in virtual time. Faults are applied by the simulator at virtual
@@ -12,12 +12,14 @@
 package sim
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
-	"sort"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -29,41 +31,69 @@ import (
 	"gridrc/internal/units"
 )
 
-// Design-of-record parameter keys the twin reads.
+// Twin constants. Values marked "assumed" are modelling choices for the
+// fictional building, not vendor data; changing any of them changes every
+// seeded trace.
 const (
-	PITLoadMW             = "building.itLoadMW"
-	PMechLoadMW           = "building.mechLoadMW"
-	PBESSPowerMW          = "bess.ratedPowerMW"
-	PBESSDurationH        = "bess.durationH"
-	PInitialSoC           = "bess.initialSoCPercent"
-	PRampMWPerS           = "pcs.rampRateMWPerS"
-	PLVRTMaxMs            = "pcs.lvrtMaxDurationMs"
-	PLVRTMinPU            = "pcs.lvrtMinVoltagePU"
-	PRestoreMs            = "pcs.restoreMs"
-	PTripRecoveryMs       = "pcs.tripRecoveryMs"
-	PGridForming          = "pcs.gridFormingEnabled"
-	PFreshnessCheck       = "ems.freshnessCheckEnabled"
-	PPlausibilityCheck    = "ems.socPlausibilityCheckEnabled"
-	PRejectExpired        = "ems.rejectExpiredSetpoint"
-	PDedupe               = "ems.dedupeSetpoints"
-	PImportMarginMW       = "ems.importMarginMW"
-	PAckTimeoutMs         = "dispatch.ackTimeoutMs"
-	PMaxRetries           = "dispatch.maxRetries"
-	PRetryIntervalMs      = "dispatch.retryIntervalMs"
-	PPollIntervalMs       = "telemetry.modbusPollIntervalMs"
-	PHeatingCPerS         = "thermal.heatingCPerS"
-	PCoolingPerS          = "thermal.coolingPerS"
-	PAmbientC             = "thermal.ambientC"
-	PBMSTripC             = "bms.tripTempC"
-	PSoCFloor             = "safety.socReserveFloorPercent"
-	PFreshnessMs          = "safety.telemetryFreshnessMs"
-	PDRImportLimitMW      = "safety.drImportLimitMW"
-	PDRCurtailWithinMs    = "safety.drCurtailWithinMs"
-	PRideThroughRestoreMs = "safety.rideThroughRestoreMs"
-	PToleranceRMSEPercent = "validation.reproductionTolerancePercent"
+	// dipThresholdPU is the voltage below which the twin treats the grid as
+	// disturbed and the PCS enters ride-through (0.9 pu, the usual LVRT entry
+	// point in IEEE 1547-2018).
+	dipThresholdPU = 0.9
+
+	// linkLatencyMs is the one-way delivery latency of every bus message (assumed).
+	linkLatencyMs = 5
+	// drainTimeout bounds the wall-clock wait for a message already published
+	// on the in-process bus; it only fires if the bus is broken.
+	drainTimeout = 5 * time.Second
+
+	// coarseStepMs and fineStepMs are the integration steps outside and inside
+	// a disturbance window.
+	coarseStepMs = 100
+	fineStepMs   = 1
+	// fineWindowLeadMs and fineWindowTailMs widen the 1 ms window around a
+	// voltage fault so its edges and the trip recovery are resolved.
+	fineWindowLeadMs = 20
+	fineWindowTailMs = 2000
+	// cancelCheckEverySteps is how often the run loop polls ctx.
+	cancelCheckEverySteps = 4096
+
+	// noiseRedrawMs is how often the mechanical-load noise is redrawn, and
+	// mechNoisePeakToPeakMW its uniform peak-to-peak amplitude (assumed).
+	noiseRedrawMs         = 1000
+	mechNoisePeakToPeakMW = 0.6
+
+	// socReanchorTolerancePercent: the EMS re-anchors its integrated SoC on a
+	// telemetry sample only when the two agree within this band.
+	socReanchorTolerancePercent = 0.5
+	// socPlausibilityBandPercent: with the plausibility check on, the EMS
+	// zeroes its setpoint when telemetry and integrated SoC disagree by more.
+	socPlausibilityBandPercent = 3
+
+	// restoreSettleMs is how long after clearance the twin keeps the restore
+	// ramp active once load is fully back on the grid.
+	restoreSettleMs = 1500
+	// initialCellTempRiseC is the cell temperature above ambient at t = 0 (assumed).
+	initialCellTempRiseC = 5
+	// coolingLossResidual is the fraction of cooling left during a
+	// cooling-loss fault (assumed: 2 %).
+	coolingLossResidual = 0.02
+
+	// defaultRecordEveryMs is the trace sample interval outside fine windows.
+	defaultRecordEveryMs = 1000
+	// recordSetpointDeltaMW forces a trace sample when the setpoint moves by more.
+	recordSetpointDeltaMW = 0.5
+	// openEndedMs is the duration of a fault with no durationMs: longer than
+	// any horizon, with headroom so atMs+openEndedMs cannot overflow.
+	openEndedMs = math.MaxInt64 / 4
+	// never is a timestamp before any simulated instant.
+	never = -1 << 40
+
+	// pcgStream is the PCG stream selector XORed with the seed (the 64-bit
+	// golden-ratio constant), so seed 0 still gets a well-mixed stream.
+	pcgStream = 0x9E3779B97F4A7C15
 )
 
-// Fault kinds in the library (brief R19).
+// Fault kinds the twin can inject.
 const (
 	FSetpointLost      = "setpoint-lost"
 	FSetpointLate      = "setpoint-late"
@@ -99,17 +129,27 @@ func FireProtectionDefeating(kind string) bool {
 
 // FaultSpec is a resolved fault instance for one run.
 type FaultSpec struct {
-	ID         string
-	Kind       string
-	TargetNode string
-	Params     map[string]float64 // atS, durationMs, depthPU, stepPU, biasPercent, delayMs
+	ID     string
+	Kind   string
+	Params map[string]float64 // atS, durationMs, depthPU, stepPU, biasPercent, delayMs
+}
+
+// clone returns a copy whose Params can be changed without touching f.
+func (f FaultSpec) clone() FaultSpec {
+	f.Params = maps.Clone(f.Params)
+	if f.Params == nil {
+		f.Params = map[string]float64{}
+	}
+	return f
 }
 
 func (f FaultSpec) atMs() int64 { return int64(math.Round(f.Params["atS"] * 1000)) }
+
+// durMs is the fault's duration; zero or negative means it never clears.
 func (f FaultSpec) durMs() int64 {
 	d := f.Params["durationMs"]
 	if d <= 0 {
-		return math.MaxInt64 / 4
+		return openEndedMs
 	}
 	return int64(math.Round(d))
 }
@@ -134,7 +174,7 @@ type SetpointStep struct {
 	MW   float64
 }
 
-// Channels and their units. Every channel carries its unit (Q1-EN-01).
+// Channels maps every trace channel the twin records to its unit.
 var Channels = map[string]string{
 	"voltage_pu":            "pu",
 	"grid_import_mw":        "MW",
@@ -153,8 +193,31 @@ var Channels = map[string]string{
 	"bess_isolated":         "bool",
 }
 
+// Bus subjects, relative to a run's prefix, in the order drain reads them.
+const (
+	subjSetpoint = "dispatch.setpoint"
+	subjAck      = "dispatch.ack"
+	subjSoC      = "telemetry.soc"
+)
+
+var lockstepSubjects = []string{subjSetpoint, subjAck, subjSoC}
+
+// Message kinds on the bus.
+const (
+	kindStart = "start" // begin DR curtailment
+	kindEnd   = "end"   // end DR curtailment
+	kindAck   = "ack"
+	kindSoC   = "soc"
+)
+
+// EMS modes.
+const (
+	emsIdle    = "idle"
+	emsCurtail = "curtail"
+)
+
 type msg struct {
-	Kind         string  `json:"kind"` // start | end | ack | soc
+	Kind         string  `json:"kind"` // kindStart | kindEnd | kindAck | kindSoC
 	Seq          int     `json:"seq"`
 	TargetMW     float64 `json:"targetMW,omitempty"`
 	ValidUntilMs int64   `json:"validUntilMs,omitempty"`
@@ -171,18 +234,17 @@ type lockstep struct {
 	prefix  string
 	pending map[string]int
 	inbox   map[string][]msg
-	ctx     context.Context
 	counter int
 }
 
-func newLockstep(ctx context.Context, b *bus.Bus, prefix string) (*lockstep, error) {
+func newLockstep(b *bus.Bus, prefix string) (*lockstep, error) {
 	nc, err := b.Connect(prefix)
 	if err != nil {
 		return nil, err
 	}
 	ls := &lockstep{nc: nc, subs: map[string]*nats.Subscription{}, prefix: prefix,
-		pending: map[string]int{}, inbox: map[string][]msg{}, ctx: ctx}
-	for _, s := range []string{"dispatch.setpoint", "dispatch.ack", "telemetry.soc"} {
+		pending: map[string]int{}, inbox: map[string][]msg{}}
+	for _, s := range lockstepSubjects {
 		sub, err := nc.SubscribeSync(prefix + "." + s)
 		if err != nil {
 			nc.Close()
@@ -210,10 +272,10 @@ func (l *lockstep) publish(subject string, m msg) error {
 }
 
 // drain receives exactly the messages published this step, in order.
-func (l *lockstep) drain() error {
-	for _, s := range []string{"dispatch.setpoint", "dispatch.ack", "telemetry.soc"} {
+func (l *lockstep) drain(ctx context.Context) error {
+	for _, s := range lockstepSubjects {
 		for l.pending[s] > 0 {
-			ctx, cancel := context.WithTimeout(l.ctx, 5*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, drainTimeout)
 			nm, err := l.subs[s].NextMsgWithContext(ctx)
 			cancel()
 			if err != nil {
@@ -239,11 +301,8 @@ func (l *lockstep) due(subject string, now int64) []msg {
 	if len(q) == 0 {
 		return nil
 	}
-	sort.SliceStable(q, func(i, j int) bool {
-		if q[i].DeliverAtMs != q[j].DeliverAtMs {
-			return q[i].DeliverAtMs < q[j].DeliverAtMs
-		}
-		return q[i].order < q[j].order
+	slices.SortStableFunc(q, func(a, b msg) int {
+		return cmp.Or(cmp.Compare(a.DeliverAtMs, b.DeliverAtMs), cmp.Compare(a.order, b.order))
 	})
 	n := 0
 	for n < len(q) && q[n].DeliverAtMs <= now {
@@ -256,8 +315,8 @@ func (l *lockstep) due(subject string, now int64) []msg {
 
 func (l *lockstep) close() { l.nc.Close() }
 
-const linkLatencyMs = 5
-
+// runNonce makes every Run's NATS subjects unique within the process. It
+// only isolates concurrent runs; it never reaches the simulated state.
 var runNonce atomic.Uint64
 
 // Run simulates one scenario. prefix scopes NATS subjects to the workspace and run.
@@ -265,18 +324,22 @@ func Run(ctx context.Context, b *bus.Bus, prefix string, p map[string]float64, s
 	// Every invocation gets its own subjects, so concurrent runs of the same
 	// experiment never read each other's messages. The nonce never affects
 	// the trace.
+	tp, err := decodeTwinParams(p)
+	if err != nil {
+		return nil, err
+	}
 	prefix = prefix + ".i" + strconv.FormatUint(runNonce.Add(1), 10)
-	ls, err := newLockstep(ctx, b, prefix)
+	ls, err := newLockstep(b, prefix)
 	if err != nil {
 		return nil, err
 	}
 	defer ls.close()
-	r := &runner{p: p, sc: sc, ls: ls, rng: rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))}
+	r := &runner{p: tp, sc: sc, ls: ls, rng: rand.New(rand.NewPCG(seed, seed^pcgStream))}
 	return r.run(ctx)
 }
 
 type runner struct {
-	p   map[string]float64
+	p   TwinParams
 	sc  Scenario
 	ls  *lockstep
 	rng *rand.Rand
@@ -294,6 +357,7 @@ type runner struct {
 	restoring    bool
 	preDipImport units.PowerMW
 	mechNoise    float64
+	capacity     units.EnergyMWh
 
 	// EMS
 	emsMode       string
@@ -322,10 +386,9 @@ type runner struct {
 	awaitMsg  msg
 	lastSend  int64
 	retries   int
-}
 
-func (r *runner) param(k string) float64 { return r.p[k] }
-func (r *runner) flag(k string) bool     { return r.p[k] >= 0.5 }
+	rec recorder
+}
 
 func (r *runner) faultActive(kind string, t int64) (FaultSpec, bool) {
 	for _, f := range r.sc.Faults {
@@ -343,8 +406,8 @@ func (r *runner) fineWindow(t int64) bool {
 	for _, f := range r.sc.Faults {
 		if f.Kind == FVoltageDip || f.Kind == FVoltageStep {
 			a := f.atMs()
-			end := a + int64(f.Params["durationMs"]) + int64(r.param(PTripRecoveryMs)) + 2000
-			if t >= a-20 && t <= end {
+			end := a + int64(f.Params["durationMs"]) + r.p.TripRecoveryMs + fineWindowTailMs
+			if t >= a-fineWindowLeadMs && t <= end {
 				return true
 			}
 		}
@@ -387,14 +450,14 @@ func (r *runner) sendSetpoint(t int64, m msg) error {
 	if f, late := r.faultActive(FSetpointLate, t); late {
 		m.DeliverAtMs += int64(f.Params["delayMs"])
 	}
-	return r.ls.publish("dispatch.setpoint", m)
+	return r.ls.publish(subjSetpoint, m)
 }
 
 func (r *runner) gateway(t int64) error {
 	drEnd := r.sc.DRStartMs + r.sc.DRDurationMs
 	if r.sc.DRDurationMs > 0 && t >= r.sc.DRStartMs && !r.startSent && t < drEnd && r.dispatchPathUp(t) {
 		r.seq++
-		m := msg{Kind: "start", Seq: r.seq, TargetMW: r.param(PDRImportLimitMW), ValidUntilMs: drEnd}
+		m := msg{Kind: kindStart, Seq: r.seq, TargetMW: float64(r.p.DRImportLimitMW), ValidUntilMs: drEnd}
 		if err := r.sendSetpoint(t, m); err != nil {
 			return err
 		}
@@ -410,24 +473,24 @@ func (r *runner) gateway(t int64) error {
 	}
 	if r.sc.DRDurationMs > 0 && t >= drEnd && !r.endSent && r.dispatchPathUp(t) {
 		r.seq++
-		m := msg{Kind: "end", Seq: r.seq}
+		m := msg{Kind: kindEnd, Seq: r.seq}
 		if err := r.sendSetpoint(t, m); err != nil {
 			return err
 		}
 		r.endSent, r.awaitSeq, r.awaitMsg, r.lastSend, r.retries = true, m.Seq, m, t, 0
 	}
-	if r.awaitSeq != 0 && t-r.lastSend >= int64(r.param(PAckTimeoutMs)) {
-		if r.retries < int(r.param(PMaxRetries)) && r.dispatchPathUp(t) {
+	if r.awaitSeq != 0 && t-r.lastSend >= r.p.AckTimeoutMs {
+		if r.retries < r.p.MaxRetries && r.dispatchPathUp(t) {
 			r.retries++
 			r.lastSend = t
 			if err := r.sendSetpoint(t, r.awaitMsg); err != nil {
 				return err
 			}
-		} else if r.retries >= int(r.param(PMaxRetries)) {
+		} else if r.retries >= r.p.MaxRetries {
 			r.awaitSeq = 0
 		}
 	}
-	for _, a := range r.ls.due("dispatch.ack", t) {
+	for _, a := range r.ls.due(subjAck, t) {
 		if a.Seq == r.awaitSeq {
 			r.awaitSeq = 0
 		}
@@ -435,61 +498,63 @@ func (r *runner) gateway(t int64) error {
 	return nil
 }
 
+// ems is the site energy-management controller: it applies setpoints from
+// the gateway, tracks SoC telemetry, and computes the PCS discharge setpoint.
 func (r *runner) ems(t int64, loadMW units.PowerMW) error {
-	for _, m := range r.ls.due("dispatch.setpoint", t) {
+	for _, m := range r.ls.due(subjSetpoint, t) {
 		if _, drop := r.faultActive(FAckDrop, t); !drop {
-			if err := r.ls.publish("dispatch.ack", msg{Kind: "ack", Seq: m.Seq, DeliverAtMs: t + linkLatencyMs}); err != nil {
+			if err := r.ls.publish(subjAck, msg{Kind: kindAck, Seq: m.Seq, DeliverAtMs: t + linkLatencyMs}); err != nil {
 				return err
 			}
 		}
 		switch m.Kind {
-		case "start":
-			if r.flag(PRejectExpired) && t >= m.ValidUntilMs {
+		case kindStart:
+			if r.p.RejectExpired && t >= m.ValidUntilMs {
 				continue
 			}
-			if r.flag(PDedupe) && r.emsApplied[m.Seq] {
+			if r.p.Dedupe && r.emsApplied[m.Seq] {
 				continue
 			}
 			r.emsApplied[m.Seq] = true
-			if r.emsMode == "curtail" && !r.flag(PDedupe) {
+			// Without de-duplication a repeated start stacks: the EMS
+			// multiplies its curtailment, the duplicate-dispatch hazard.
+			if r.emsMode == emsCurtail && !r.p.Dedupe {
 				r.emsStack++
 			} else {
-				r.emsMode, r.emsStack = "curtail", 1
+				r.emsMode, r.emsStack = emsCurtail, 1
 			}
 			r.emsTarget, r.emsValid = units.PowerMW(m.TargetMW), m.ValidUntilMs
-		case "end":
-			r.emsMode, r.emsStack = "idle", 0
+		case kindEnd:
+			r.emsMode, r.emsStack = emsIdle, 0
 		}
 	}
-	for _, m := range r.ls.due("telemetry.soc", t) {
+	for _, m := range r.ls.due(subjSoC, t) {
 		moved := units.SoCPercent(m.SoCPercent) != r.telSoC
 		r.telSoC, r.telSampleMs, r.telReadback = units.SoCPercent(m.SoCPercent), m.SampleMs, units.PowerMW(m.ReadbackMW)
 		// Re-anchor the EMS's integrated SoC estimate only on a register that
 		// moved and agrees with it; a frozen register never re-anchors.
-		if moved && math.Abs(float64(r.telSoC-r.socIntegrated)) < 0.5 {
+		if moved && math.Abs(float64(r.telSoC-r.socIntegrated)) < socReanchorTolerancePercent {
 			r.socIntegrated = r.telSoC
 		}
 	}
-	if r.emsMode == "curtail" && r.flag(PRejectExpired) && t >= r.emsValid {
-		r.emsMode, r.emsStack = "idle", 0
+	if r.emsMode == emsCurtail && r.p.RejectExpired && t >= r.emsValid {
+		r.emsMode, r.emsStack = emsIdle, 0
 	}
 	var sp units.PowerMW
-	if r.emsMode == "curtail" {
-		sp = units.PowerMW(float64(r.emsStack)) * (loadMW - r.emsTarget + units.PowerMW(r.param(PImportMarginMW)))
+	if r.emsMode == emsCurtail {
+		sp = units.PowerMW(float64(r.emsStack)) * (loadMW - r.emsTarget + r.p.ImportMarginMW)
 	}
-	floor := units.SoCPercent(r.param(PSoCFloor))
-	if r.telSoC <= floor {
+	if r.telSoC <= r.p.SoCFloorPercent {
 		sp = 0
 	}
-	if r.flag(PFreshnessCheck) && units.DurationMs(t-r.telSampleMs) > units.DurationMs(r.param(PFreshnessMs)) {
+	if r.p.FreshnessCheck && t-r.telSampleMs > r.p.TelemetryFreshnessMs {
 		sp = 0
 	}
-	if r.flag(PPlausibilityCheck) && math.Abs(float64(r.telSoC-r.socIntegrated)) > 3 {
+	if r.p.PlausibilityCheck && math.Abs(float64(r.telSoC-r.socIntegrated)) > socPlausibilityBandPercent {
 		sp = 0
 	}
-	rated := units.PowerMW(r.param(PBESSPowerMW))
-	if sp > rated {
-		sp = rated
+	if sp > r.p.BESSPowerMW {
+		sp = r.p.BESSPowerMW
 	}
 	if sp < 0 {
 		sp = 0
@@ -498,8 +563,10 @@ func (r *runner) ems(t int64, loadMW units.PowerMW) error {
 	return nil
 }
 
+// bridge is the Modbus-to-NATS telemetry bridge: on each poll it samples
+// SoC and PCS readback, applies feedback-path faults, and publishes.
 func (r *runner) bridge(t int64) error {
-	interval := int64(r.param(PPollIntervalMs))
+	interval := r.p.PollIntervalMs
 	if interval <= 0 || t-r.lastPoll < interval {
 		return nil
 	}
@@ -528,194 +595,294 @@ func (r *runner) bridge(t int64) error {
 	if f, slow := r.faultActive(FModbusDelay, t); slow {
 		deliver += int64(f.Params["delayMs"])
 	}
-	return r.ls.publish("telemetry.soc", msg{Kind: "soc", SoCPercent: float64(val), ReadbackMW: float64(rb), SampleMs: t, DeliverAtMs: deliver})
+	return r.ls.publish(subjSoC, msg{Kind: kindSoC, SoCPercent: float64(val), ReadbackMW: float64(rb), SampleMs: t, DeliverAtMs: deliver})
+}
+
+// balance is the power flow at the building's grid connection for one step.
+type balance struct {
+	voltage    units.VoltagePU
+	load       units.PowerMW // building demand
+	gridImport units.PowerMW
+	itServed   units.PowerMW
+	bessOut    units.PowerMW
+	// firmRef is the import the building should return to: the pre-dip
+	// import while a disturbance is in progress, otherwise gridImport.
+	firmRef units.PowerMW
+}
+
+// recorder holds what the trace sampler needs to remember between steps.
+type recorder struct {
+	tr      *model.Trace
+	every   int64
+	lastAt  int64
+	lastDR  float64
+	lastIso float64
+	lastSP  units.PowerMW
 }
 
 func (r *runner) run(ctx context.Context) (*model.Trace, error) {
-	tr := model.NewTrace("twin", Channels)
-	r.soc = units.SoCPercent(r.param(PInitialSoC))
-	r.socIntegrated = r.soc
-	r.telSoC = r.soc
-	r.cellTempC = units.TempC(r.param(PAmbientC) + 5)
-	r.emsMode, r.emsApplied = "idle", map[int]bool{}
-	r.lastPoll = -1 << 40
-	capacity := units.Capacity(units.PowerMW(r.param(PBESSPowerMW)), r.param(PBESSDurationH))
-	every := r.sc.RecordEveryMs
-	if every <= 0 {
-		every = 1000
-	}
-	var lastRec int64 = -1 << 40
-	var lastDR, lastIso float64 = -1, -1
-	var lastSP units.PowerMW = -1
-	var t int64
+	r.reset()
 	steps := 0
-	for t = 0; t <= r.sc.HorizonMs; {
-		if steps%4096 == 0 {
+	for t := int64(0); t <= r.sc.HorizonMs; {
+		if steps%cancelCheckEverySteps == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, fmt.Errorf("simulation cancelled at %d ms: %w", t, err)
 			}
 		}
 		steps++
-		dt := int64(100)
-		if r.fineWindow(t) {
-			dt = 1
-		}
-		itMW := units.PowerMW(r.param(PITLoadMW))
-		if t%1000 == 0 {
-			r.mechNoise = (r.rng.Float64() - 0.5) * 0.6
-		}
-		mechMW := units.PowerMW(r.param(PMechLoadMW) + r.mechNoise)
-		loadMW := itMW + mechMW
-
-		if err := r.bridge(t); err != nil {
+		dt := r.stepSize(t)
+		itMW, loadMW := r.stepLoad(t)
+		if err := r.stepControl(ctx, t, loadMW); err != nil {
 			return nil, err
 		}
-		if err := r.gateway(t); err != nil {
-			return nil, err
-		}
-		if err := r.ls.drain(); err != nil {
-			return nil, err
-		}
-		if err := r.ems(t, loadMW); err != nil {
-			return nil, err
-		}
-		if err := r.ls.drain(); err != nil {
-			return nil, err
-		}
-
-		sp := r.setpoint
-		if st := r.sc.SetpointStep; st != nil {
-			sp = 0
-			if t >= st.AtMs {
-				sp = units.PowerMW(st.MW)
-			}
-		}
-
-		// PCS ramps toward the setpoint.
-		ramp := units.PowerMW(r.param(PRampMWPerS) * float64(dt) / 1000.0)
-		target := sp
-		if r.isolated || r.soc <= 0 {
-			target = 0
-		}
-		switch {
-		case r.bessMW < target:
-			r.bessMW = units.PowerMW(math.Min(float64(r.bessMW+ramp), float64(target)))
-		case r.bessMW > target:
-			r.bessMW = units.PowerMW(math.Max(float64(r.bessMW-ramp), float64(target)))
-		}
-		if r.isolated {
-			r.bessMW = 0
-		}
-
-		// Grid disturbance and ride-through, the controller's job inside the twin.
-		v := r.voltage(t)
-		dispatchImport := loadMW - r.bessMW
-		gridImport := dispatchImport
-		itServed := itMW
-		bessOut := r.bessMW
-		if v < 0.9 {
-			if !r.inDip {
-				r.inDip, r.dipStart = true, t
-				r.preDipImport = dispatchImport
-			}
-			canRide := r.flag(PGridForming) && !r.isolated && r.soc > 0 &&
-				float64(v) >= r.param(PLVRTMinPU) && float64(t-r.dipStart) <= r.param(PLVRTMaxMs)
-			if !canRide && !r.tripped {
-				r.tripped, r.tripAt = true, t
-			}
-			gridImport = 0
-			if r.tripped {
-				itServed, bessOut = 0, 0
-			} else {
-				bessOut = loadMW
-			}
-		} else {
-			if r.inDip {
-				r.inDip, r.restoring, r.clearAt = false, true, t
-			}
-			if r.tripped {
-				if t-r.tripAt < int64(r.param(PTripRecoveryMs)) {
-					gridImport, itServed, bessOut = 0, 0, 0
-				} else {
-					r.tripped = false
-					r.clearAt = t
-				}
-			}
-			if r.restoring && !r.tripped {
-				restore := r.param(PRestoreMs)
-				frac := 1.0
-				if restore > 0 {
-					frac = math.Min(1, float64(t-r.clearAt)/restore)
-				}
-				gridImport = units.PowerMW(frac) * dispatchImport
-				bessOut = loadMW - gridImport
-				if frac >= 1 && t-r.clearAt > 1500 {
-					r.restoring = false
-				}
-			}
-		}
-		ref := gridImport
-		if r.inDip || r.restoring || r.tripped {
-			ref = r.preDipImport
-		}
-
-		// Energy, SoC and cell temperature.
-		e := units.EnergyOver(bessOut, units.DurationMs(dt))
-		r.soc -= units.SoCDelta(e, capacity)
-		if r.soc < 0 {
-			r.soc = 0
-		}
-		r.socIntegrated -= units.SoCDelta(units.EnergyOver(r.telReadback, units.DurationMs(dt)), capacity)
-		cool := r.param(PCoolingPerS)
-		if _, lost := r.faultActive(FCoolingLoss, t); lost {
-			cool *= 0.02
-		}
-		rated := r.param(PBESSPowerMW)
-		load := 0.0
-		if rated > 0 {
-			load = float64(bessOut) / rated
-		}
-		dts := float64(dt) / 1000.0
-		r.cellTempC += units.TempC(dts * (r.param(PHeatingCPerS)*load*load - cool*(float64(r.cellTempC)-r.param(PAmbientC))))
-		if float64(r.cellTempC) >= r.param(PBMSTripC) {
-			if _, suppressed := r.faultActive(FBMSTripSuppressed, t); !suppressed {
-				r.isolated = true
-			}
-		}
-
-		dr := 0.0
-		if r.drActive(t) {
-			dr = 1
-		}
-		iso := 0.0
-		if r.isolated {
-			iso = 1
-		}
-		fine := dt == 1
-		changed := dr != lastDR || iso != lastIso || math.Abs(float64(sp-lastSP)) > 0.5
-		if fine || changed || t-lastRec >= every || t+dt > r.sc.HorizonMs {
-			tr.Append(t, map[string]float64{
-				"voltage_pu":            float64(v),
-				"grid_import_mw":        round3(float64(gridImport)),
-				"building_load_mw":      round3(float64(loadMW)),
-				"it_load_served_mw":     round3(float64(itServed)),
-				"bess_power_mw":         round3(float64(bessOut)),
-				"pcs_setpoint_mw":       round3(float64(sp)),
-				"pcs_readback_mw":       round3(float64(r.telReadback)),
-				"soc_percent":           round3(float64(r.soc)),
-				"soc_telemetry_percent": round3(float64(r.telSoC)),
-				"soc_telemetry_age_ms":  float64(t - r.telSampleMs),
-				"soc_floor_percent":     r.param(PSoCFloor),
-				"dr_active":             dr,
-				"firm_import_ref_mw":    round3(float64(ref)),
-				"cell_temp_c":           round3(float64(r.cellTempC)),
-				"bess_isolated":         iso,
-			})
-			lastRec, lastDR, lastIso, lastSP = t, dr, iso, sp
-		}
+		sp := r.pcsSetpoint(t)
+		r.stepPCS(dt, sp)
+		b := r.stepRideThrough(t, itMW, loadMW)
+		r.stepEnergy(dt, b.bessOut)
+		r.stepThermal(t, dt, b.bessOut)
+		r.record(t, dt, sp, b)
 		t += dt
 	}
-	return tr, nil
+	return r.rec.tr, nil
+}
+
+// reset puts the plant, EMS and trace into their state at t = 0.
+func (r *runner) reset() {
+	r.soc = r.p.InitialSoCPercent
+	r.socIntegrated = r.soc
+	r.telSoC = r.soc
+	r.cellTempC = r.p.AmbientC + initialCellTempRiseC
+	r.capacity = units.Capacity(r.p.BESSPowerMW, r.p.BESSDurationH)
+	r.emsMode, r.emsApplied = emsIdle, map[int]bool{}
+	r.lastPoll = never
+	every := r.sc.RecordEveryMs
+	if every <= 0 {
+		every = defaultRecordEveryMs
+	}
+	r.rec = recorder{tr: model.NewTrace("twin", Channels), every: every,
+		lastAt: never, lastDR: -1, lastIso: -1, lastSP: -1}
+}
+
+// stepSize is the integration step starting at t: 1 ms around a voltage
+// disturbance or during a commissioning step, 100 ms otherwise.
+func (r *runner) stepSize(t int64) int64 {
+	if r.fineWindow(t) {
+		return fineStepMs
+	}
+	return coarseStepMs
+}
+
+// stepLoad returns the IT load and total building load at t. IT load is
+// flat; mechanical load carries uniform noise redrawn once a second.
+func (r *runner) stepLoad(t int64) (itMW, loadMW units.PowerMW) {
+	itMW = r.p.ITLoadMW
+	if t%noiseRedrawMs == 0 {
+		r.mechNoise = (r.rng.Float64() - 0.5) * mechNoisePeakToPeakMW
+	}
+	mechMW := r.p.MechLoadMW + units.PowerMW(r.mechNoise)
+	return itMW, itMW + mechMW
+}
+
+// stepControl runs the dispatch and telemetry paths for one step. The
+// bridge and gateway publish, the EMS consumes what is due and computes a
+// new setpoint, and the bus is drained after each side so nothing published
+// at t is left in flight.
+func (r *runner) stepControl(ctx context.Context, t int64, loadMW units.PowerMW) error {
+	if err := r.bridge(t); err != nil {
+		return err
+	}
+	if err := r.gateway(t); err != nil {
+		return err
+	}
+	if err := r.ls.drain(ctx); err != nil {
+		return err
+	}
+	if err := r.ems(t, loadMW); err != nil {
+		return err
+	}
+	return r.ls.drain(ctx)
+}
+
+// pcsSetpoint is the setpoint the PCS follows at t: the EMS's, or the
+// commissioning step when the scenario replays one.
+func (r *runner) pcsSetpoint(t int64) units.PowerMW {
+	st := r.sc.SetpointStep
+	if st == nil {
+		return r.setpoint
+	}
+	if t >= st.AtMs {
+		return units.PowerMW(st.MW)
+	}
+	return 0
+}
+
+// stepPCS ramps PCS output toward sp at the rated ramp rate. An empty or
+// isolated BESS ramps toward zero, and isolation takes it there at once.
+func (r *runner) stepPCS(dt int64, sp units.PowerMW) {
+	ramp := units.PowerMW(r.p.RampMWPerS * float64(dt) / 1000.0)
+	target := sp
+	if r.isolated || r.soc <= 0 {
+		target = 0
+	}
+	switch {
+	case r.bessMW < target:
+		r.bessMW = units.PowerMW(math.Min(float64(r.bessMW+ramp), float64(target)))
+	case r.bessMW > target:
+		r.bessMW = units.PowerMW(math.Max(float64(r.bessMW-ramp), float64(target)))
+	}
+	if r.isolated {
+		r.bessMW = 0
+	}
+}
+
+// stepRideThrough splits the building load between grid and BESS given the
+// grid voltage at t. In normal operation the grid supplies whatever the
+// BESS does not; during and after a voltage dip the split follows the PCS's
+// ride-through, trip and restore behaviour.
+func (r *runner) stepRideThrough(t int64, itMW, loadMW units.PowerMW) balance {
+	dispatchImport := loadMW - r.bessMW
+	b := balance{
+		voltage:    r.voltage(t),
+		load:       loadMW,
+		gridImport: dispatchImport,
+		itServed:   itMW,
+		bessOut:    r.bessMW,
+	}
+	if b.voltage < dipThresholdPU {
+		r.duringDip(t, &b, dispatchImport)
+	} else {
+		r.afterDip(t, &b, dispatchImport)
+	}
+	b.firmRef = b.gridImport
+	if r.inDip || r.restoring || r.tripped {
+		b.firmRef = r.preDipImport
+	}
+	return b
+}
+
+// duringDip models low-voltage ride-through. The PCS forms the grid and
+// carries the whole building only while grid forming is enabled, the BESS
+// has charge, and the dip stays inside the LVRT voltage and duration
+// envelope; otherwise it trips and the IT load goes dark. Either way the
+// building draws nothing from the grid.
+func (r *runner) duringDip(t int64, b *balance, dispatchImport units.PowerMW) {
+	if !r.inDip {
+		r.inDip, r.dipStart = true, t
+		r.preDipImport = dispatchImport
+	}
+	canRide := r.p.GridForming && !r.isolated && r.soc > 0 &&
+		b.voltage >= r.p.LVRTMinPU && float64(t-r.dipStart) <= r.p.LVRTMaxMs
+	if !canRide && !r.tripped {
+		r.tripped, r.tripAt = true, t
+	}
+	b.gridImport = 0
+	if r.tripped {
+		b.itServed, b.bessOut = 0, 0
+	} else {
+		b.bessOut = b.load
+	}
+}
+
+// afterDip models recovery once voltage is back. A tripped PCS keeps the
+// building dark for the trip-recovery time; then load moves back onto the
+// grid along a linear ramp over the restore time, with the BESS covering
+// the rest.
+func (r *runner) afterDip(t int64, b *balance, dispatchImport units.PowerMW) {
+	if r.inDip {
+		r.inDip, r.restoring, r.clearAt = false, true, t
+	}
+	if r.tripped {
+		if t-r.tripAt < r.p.TripRecoveryMs {
+			b.gridImport, b.itServed, b.bessOut = 0, 0, 0
+		} else {
+			r.tripped = false
+			r.clearAt = t
+		}
+	}
+	if r.restoring && !r.tripped {
+		restore := r.p.RestoreMs
+		frac := 1.0
+		if restore > 0 {
+			frac = math.Min(1, float64(t-r.clearAt)/restore)
+		}
+		b.gridImport = units.PowerMW(frac) * dispatchImport
+		b.bessOut = b.load - b.gridImport
+		if frac >= 1 && t-r.clearAt > restoreSettleMs {
+			r.restoring = false
+		}
+	}
+}
+
+// stepEnergy discharges the BESS by bessOut over dt and advances the EMS's
+// own SoC estimate, which integrates the PCS readback it last received
+// rather than the true output.
+func (r *runner) stepEnergy(dt int64, bessOut units.PowerMW) {
+	e := units.EnergyOver(bessOut, units.DurationMs(dt))
+	r.soc -= units.SoCDelta(e, r.capacity)
+	if r.soc < 0 {
+		r.soc = 0
+	}
+	r.socIntegrated -= units.SoCDelta(units.EnergyOver(r.telReadback, units.DurationMs(dt)), r.capacity)
+}
+
+// stepThermal advances cell temperature: heating with the square of
+// per-unit BESS output, Newtonian cooling toward ambient (almost none during
+// a cooling-loss fault). At the trip temperature the BMS isolates the BESS
+// unless the trip is suppressed.
+func (r *runner) stepThermal(t, dt int64, bessOut units.PowerMW) {
+	cool := r.p.CoolingPerS
+	if _, lost := r.faultActive(FCoolingLoss, t); lost {
+		cool *= coolingLossResidual
+	}
+	load := 0.0
+	if r.p.BESSPowerMW > 0 {
+		load = float64(bessOut) / float64(r.p.BESSPowerMW)
+	}
+	dts := float64(dt) / 1000.0
+	r.cellTempC += units.TempC(dts * (r.p.HeatingCPerS*load*load - cool*float64(r.cellTempC-r.p.AmbientC)))
+	if r.cellTempC >= r.p.BMSTripC {
+		if _, suppressed := r.faultActive(FBMSTripSuppressed, t); !suppressed {
+			r.isolated = true
+		}
+	}
+}
+
+// record appends the step to the trace when it falls in a fine window, when
+// DR state, isolation or the setpoint has changed, when the sample interval
+// has elapsed, or when it is the last step before the horizon.
+func (r *runner) record(t, dt int64, sp units.PowerMW, b balance) {
+	dr := 0.0
+	if r.drActive(t) {
+		dr = 1
+	}
+	iso := 0.0
+	if r.isolated {
+		iso = 1
+	}
+	rec := &r.rec
+	fine := dt == fineStepMs
+	changed := dr != rec.lastDR || iso != rec.lastIso || math.Abs(float64(sp-rec.lastSP)) > recordSetpointDeltaMW
+	if !fine && !changed && t-rec.lastAt < rec.every && t+dt <= r.sc.HorizonMs {
+		return
+	}
+	rec.tr.Append(t, map[string]float64{
+		"voltage_pu":            float64(b.voltage),
+		"grid_import_mw":        round3(float64(b.gridImport)),
+		"building_load_mw":      round3(float64(b.load)),
+		"it_load_served_mw":     round3(float64(b.itServed)),
+		"bess_power_mw":         round3(float64(b.bessOut)),
+		"pcs_setpoint_mw":       round3(float64(sp)),
+		"pcs_readback_mw":       round3(float64(r.telReadback)),
+		"soc_percent":           round3(float64(r.soc)),
+		"soc_telemetry_percent": round3(float64(r.telSoC)),
+		"soc_telemetry_age_ms":  float64(t - r.telSampleMs),
+		"soc_floor_percent":     float64(r.p.SoCFloorPercent),
+		"dr_active":             dr,
+		"firm_import_ref_mw":    round3(float64(b.firmRef)),
+		"cell_temp_c":           round3(float64(r.cellTempC)),
+		"bess_isolated":         iso,
+	})
+	rec.lastAt, rec.lastDR, rec.lastIso, rec.lastSP = t, dr, iso, sp
 }
 
 func round3(x float64) float64 { return math.Round(x*1000) / 1000 }
@@ -724,11 +891,7 @@ func round3(x float64) float64 { return math.Round(x*1000) / 1000 }
 func ResolveFaults(fs []*model.Fault) []FaultSpec {
 	out := make([]FaultSpec, 0, len(fs))
 	for _, f := range fs {
-		p := map[string]float64{}
-		for k, v := range f.Params {
-			p[k] = v
-		}
-		out = append(out, FaultSpec{ID: f.ID, Kind: f.Kind, TargetNode: f.TargetNodeID, Params: p})
+		out = append(out, FaultSpec{ID: f.ID, Kind: f.Kind, Params: f.Params}.clone())
 	}
 	return out
 }
@@ -740,7 +903,7 @@ func ScenarioFor(s model.SimScenario, faults []FaultSpec) Scenario {
 		DRStartMs:     int64(s.DRStartS * 1000),
 		DRDurationMs:  int64(s.DRDurationS * 1000),
 		Faults:        faults,
-		RecordEveryMs: 1000,
+		RecordEveryMs: defaultRecordEveryMs,
 	}
 }
 

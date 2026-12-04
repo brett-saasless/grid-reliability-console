@@ -1,8 +1,11 @@
 package specs
 
-// Design-of-record parameters (brief R65). Every value has a unit, a range,
-// and a source or "parameter" label (brief R43, R59). kind decides who may
-// change it: "safety-rule" edits need controls/EE confirmation.
+// Design-of-record parameters: the tunable values of the twin. Every value
+// has a unit, a range and a source; "Parameter" or "assumed" in the source
+// marks a modelling choice rather than published data. kind decides who may
+// change it: "safety-rule" edits need controls/EE confirmation. On/off design
+// switches are numbers (0 or 1) with bool: true, because the twin reads every
+// parameter as a float.
 
 #ParamDef: {
 	unit:    string & !=""
@@ -18,13 +21,13 @@ package specs
 params: [string]: #ParamDef
 params: {
 	"building.itLoadMW": {unit: "MW", kind: "plant", label: "IT load per building", min: 1, max: 300, default: 50,
-		source: "Role research: 50 MW compute per building, one press source; used as a parameter"}
+		source: "Public reporting: about 50 MW of compute per building (one press source); used as a parameter"}
 	"building.mechLoadMW": {unit: "MW", kind: "plant", label: "Mechanical load per building", min: 0, max: 150, default: 20,
-		source: "Role research: ~20 MW other load (HVAC etc.); used as a parameter"}
+		source: "Public reporting: about 20 MW of other load (HVAC etc.); used as a parameter"}
 	"bess.ratedPowerMW": {unit: "MW", kind: "plant", label: "BESS rated power", min: 1, max: 500, default: 75,
 		source: "Parameter. Sources disagree on sizing (press 70 MW × 4 h vs a fraction of load); 75 MW chosen so 100% curtailment of 70 MW has headroom"}
 	"bess.durationH": {unit: "h", kind: "plant", label: "BESS duration", min: 0.5, max: 8, default: 4,
-		source: "Parameter. Role research: 4 h reported; sizing is a conflict, not a fact"}
+		source: "Parameter. 4 h reported publicly; sizing is a conflict, not a fact"}
 	"bess.initialSoCPercent": {unit: "%", kind: "plant", label: "SoC at start of run", min: 0, max: 100, default: 80,
 		source: "Parameter, fictional operating point"}
 	"pcs.rampRateMWPerS": {unit: "MW/s", kind: "plant", label: "PCS ramp rate", min: 0.1, max: 1000, default: 35,
@@ -40,11 +43,11 @@ params: {
 	"pcs.gridFormingEnabled": {unit: "bool", kind: "design", label: "Grid-forming ride-through enabled", min: 0, max: 1, default: 1, bool: true,
 		source: "Design choice; published ride-through parameters (three-mode grid-forming UPS, zero unserved IT energy)"}
 	"ems.freshnessCheckEnabled": {unit: "bool", kind: "design", label: "EMS rejects stale SoC telemetry", min: 0, max: 1, default: 0, bool: true,
-		source: "Design choice; domain pack Q1-VF-03 (stale feedback treated as fresh)"}
+		source: "Design choice; guards against stale feedback being treated as fresh"}
 	"ems.socPlausibilityCheckEnabled": {unit: "bool", kind: "design", label: "EMS cross-checks SoC against integrated power", min: 0, max: 1, default: 0, bool: true,
-		source: "Design choice; catches frozen-but-fresh telemetry (domain pack Q1-ID-03)"}
+		source: "Design choice; catches frozen-but-fresh telemetry"}
 	"ems.rejectExpiredSetpoint": {unit: "bool", kind: "design", label: "EMS rejects setpoints after their window", min: 0, max: 1, default: 0, bool: true,
-		source: "Design choice; domain pack Q1-ID-03 (setpoint after the DR window closed)"}
+		source: "Design choice; guards against a setpoint applied after the DR window closed"}
 	"ems.dedupeSetpoints": {unit: "bool", kind: "design", label: "EMS de-duplicates setpoints by sequence", min: 0, max: 1, default: 1, bool: true,
 		source: "Design choice"}
 	"ems.importMarginMW": {unit: "MW", kind: "design", label: "EMS curtailment margin below the import limit", min: 0, max: 10, default: 1,
@@ -56,7 +59,7 @@ params: {
 	"dispatch.retryIntervalMs": {unit: "ms", kind: "design", label: "Dispatch retry interval", min: 100, max: 60000, default: 1000,
 		source: "Parameter, assumed"}
 	"telemetry.modbusPollIntervalMs": {unit: "ms", kind: "design", label: "Modbus poll interval", min: 100, max: 60000, default: 1000,
-		source: "Parameter, assumed; role research: BMS → protocol gateway pattern"}
+		source: "Parameter, assumed; typical BMS → protocol-gateway polling"}
 	"thermal.heatingCPerS": {unit: "°C/s", kind: "plant", label: "Cell heating at rated power", min: 0, max: 1, default: 0.012,
 		source: "Parameter, illustrative lumped thermal model"}
 	"thermal.coolingPerS": {unit: "1/s", kind: "plant", label: "Cooling coefficient", min: 0, max: 0.1, default: 0.0012,
@@ -64,17 +67,17 @@ params: {
 	"thermal.ambientC": {unit: "°C", kind: "plant", label: "Container ambient", min: -20, max: 50, default: 25,
 		source: "Parameter, assumed"}
 	"bms.tripTempC": {unit: "°C", kind: "safety-rule", label: "BMS isolation temperature", min: 30, max: 80, default: 55,
-		source: "Parameter, assumed; fire-protection behaviour itself is a hard rule (R10, NFPA 855 / UL 9540A)"}
+		source: "Parameter, assumed; fire-protection behaviour itself is a hard rule (NFPA 855 / UL 9540A)"}
 	"safety.socReserveFloorPercent": {unit: "%", kind: "safety-rule", label: "Backup reserve SoC floor", min: 10, max: 90, default: 50,
-		source: "Parameter. Role research: backup-reserve floor that DR draws against; value is not public"}
+		source: "Parameter. Backup-reserve floor that DR draws against; the real value is not public"}
 	"safety.telemetryFreshnessMs": {unit: "ms", kind: "safety-rule", label: "Telemetry freshness bound", min: 100, max: 60000, default: 5000,
 		source: "Parameter, assumed"}
 	"safety.drImportLimitMW": {unit: "MW", kind: "safety-rule", label: "Grid import limit during DR", min: -50, max: 300, default: 0,
-		source: "Role research: up to 100% load curtailment"}
+		source: "Public reporting: up to 100 % load curtailment"}
 	"safety.drCurtailWithinMs": {unit: "ms", kind: "safety-rule", label: "DR curtailment deadline", min: 1000, max: 60000, default: 60000,
-		source: "Role research: curtailment within one minute of a utility signal"}
+		source: "Public reporting: curtailment within one minute of a utility signal"}
 	"safety.rideThroughRestoreMs": {unit: "ms", kind: "safety-rule", label: "Firm-load restore bound after a disturbance", min: 1, max: 1000, default: 100,
-		source: "Role research: ≤100 ms firm-load restore after a grid disturbance"}
+		source: "Public reporting: ≤100 ms firm-load restore after a grid disturbance"}
 	"validation.reproductionTolerancePercent": {unit: "%", kind: "validation", label: "Reproduction tolerance (NRMSE)", min: 0.1, max: 50, default: 5,
-		source: "Stated tolerance (brief gap G2): normalised RMS error of the compared channel, as % of its recorded range"}
+		source: "Stated tolerance: normalised RMS error of the compared channel, as % of its recorded range"}
 }

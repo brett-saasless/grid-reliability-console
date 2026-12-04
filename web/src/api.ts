@@ -1,44 +1,74 @@
 import type { Refusal } from "./types";
 
+interface ErrorBody {
+  refusal?: Refusal;
+  refused?: Refusal[];
+  error?: string;
+}
+
 // ApiError carries a refusal (rule ID + fix) or a list of refused import rows.
 export class ApiError extends Error {
   refusal?: Refusal;
   refused?: Refusal[];
   status: number;
-  constructor(status: number, body: { refusal?: Refusal; refused?: Refusal[]; error?: string }) {
-    super(body.refusal?.message ?? body.error ?? (body.refused ? `${body.refused.length} row(s) refused` : `HTTP ${status}`));
+  constructor(status: number, body: ErrorBody) {
+    super(
+      body.refusal?.message ??
+        body.error ??
+        (body.refused ? `${body.refused.length} row(s) refused` : `HTTP ${status}`),
+    );
     this.status = status;
     this.refusal = body.refusal;
     this.refused = body.refused;
   }
 }
 
+// errorMessage reads a message from anything a promise can reject with.
+export function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// The acting persona is sent on every request. The workspace provider sets
+// it once the persona is resolved; until then requests go out as the SRE.
 let personaHeader = "P-1";
 export function setPersonaHeader(id: string) {
   personaHeader = id;
 }
 
-export async function call<T = unknown>(method: string, url: string, body?: unknown, raw = false): Promise<T> {
-  const init: RequestInit = { method, headers: { "X-Persona": personaHeader } };
+// request sends one API call and throws ApiError on a non-2xx status. It
+// returns the raw Response so streaming callers can read the body.
+export async function request(
+  method: string,
+  url: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const headers: Record<string, string> = { "X-Persona": personaHeader };
+  const init: RequestInit = { method, headers, signal };
   if (body !== undefined) {
-    if (typeof body === "string") {
-      init.body = body;
-      (init.headers as Record<string, string>)["Content-Type"] = "text/plain";
-    } else {
-      init.body = JSON.stringify(body);
-      (init.headers as Record<string, string>)["Content-Type"] = "application/json";
-    }
+    const isText = typeof body === "string";
+    init.body = isText ? body : JSON.stringify(body);
+    headers["Content-Type"] = isText ? "text/plain" : "application/json";
   }
   const res = await fetch(url, init);
   if (!res.ok) {
-    let b: { refusal?: Refusal; refused?: Refusal[]; error?: string } = {};
+    let errBody: ErrorBody;
     try {
-      b = await res.json();
+      errBody = (await res.json()) as ErrorBody;
     } catch {
-      b = { error: `HTTP ${res.status}` };
+      errBody = { error: `HTTP ${res.status}` };
     }
-    throw new ApiError(res.status, b);
+    throw new ApiError(res.status, errBody);
   }
-  if (raw) return (await res.text()) as T;
+  return res;
+}
+
+export async function call<T = unknown>(
+  method: string,
+  url: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const res = await request(method, url, body, signal);
   return (await res.json()) as T;
 }

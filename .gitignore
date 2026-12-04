@@ -10,3 +10,10 @@ gen/
 web/test-results/
 web/playwright-report/
 bin/
+.DS_Store
+*.tsbuildinfo
+
+# Agent pipeline ledgers: kept on disk for the build tooling, not part of the project
+docs/product/*.json
+docs/product/runs/
+docs/product/run-reports/

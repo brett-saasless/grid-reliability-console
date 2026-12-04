@@ -1,6 +1,10 @@
-// Package api is the REST JSON API and SSE stream. Every write goes through
-// the workspace domain layer; handlers never touch tables directly
-// (Q1-EN-06). Refusals return 422 with the rule ID and the fix (brief R37).
+// Package api is the REST JSON API and the server-sent event stream.
+//
+// Every write goes through the workspace domain layer; handlers never touch
+// tables directly. A refused write returns 422 with the rule ID, what was
+// wrong and how to fix it; an unknown workspace returns 404 and a rate limit
+// 429. Any other failure returns a generic 500 carrying the request ID, and
+// the detail is logged under that ID.
 package api
 
 import (
@@ -12,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -27,6 +32,7 @@ import (
 	"gridrc/internal/askme"
 	"gridrc/internal/bus"
 	"gridrc/internal/evidence"
+	"gridrc/internal/jobs"
 	"gridrc/internal/model"
 	"gridrc/internal/refusal"
 	"gridrc/internal/sim"
@@ -35,11 +41,47 @@ import (
 	"gridrc/specs"
 )
 
+const (
+	// defaultPersonaID is the persona a request acts as when it names none
+	// (or an unknown one): a fresh workspace link opens as the SRE.
+	defaultPersonaID = "P-1"
+
+	// workspaceCookie remembers the visitor's workspace for the landing
+	// page; it lasts as long as the default idle expiry (30 days).
+	workspaceCookie       = "gridrc_ws"
+	workspaceCookieMaxAge = 30 * 24 * 60 * 60 // seconds
+
+	// tracePoints is how many points a decimated trace sends to the browser
+	// unless the request asks for another number.
+	tracePoints = 1500
+	// traceTimeout bounds re-simulating an experiment's trace on demand.
+	traceTimeout = 30 * time.Second
+
+	// sseBuffer is how many events a slow SSE client may lag before it
+	// misses some; ssePing keeps idle connections open through proxies.
+	sseBuffer = 64
+	ssePing   = 20 * time.Second
+
+	// maxFilenameLen caps download filenames in Content-Disposition.
+	maxFilenameLen = 80
+)
+
+// JobLookup reports a workspace's queued or running simulation job.
+// *jobs.Queue implements it.
+type JobLookup interface {
+	Active(workspaceID string) (jobs.Job, bool)
+}
+
 // Config for the HTTP layer.
 type Config struct {
-	Local          bool
+	// Local turns off the hosted-mode rate limits.
+	Local bool
+	// EditsPerMinute caps writes per workspace in hosted mode.
 	EditsPerMinute int
+	// ImportMaxBytes caps an import request body.
 	ImportMaxBytes int64
+	// Jobs reports each workspace's active job in GET /state; nil reports none.
+	Jobs JobLookup
 	// AskMe answers questions about the app; nil when no API key is set.
 	AskMe *askme.Service
 	// TrustProxy reads the visitor's address from the hosting proxy's
@@ -64,6 +106,11 @@ type Server struct {
 	createLimiter *limiter
 	edits         metric.Int64Counter
 	refused       metric.Int64Counter
+
+	// streams is closed by CloseStreams to end long-lived SSE responses,
+	// which would otherwise hold up a graceful shutdown.
+	streams     chan struct{}
+	closeStream sync.Once
 }
 
 // New builds the API server.
@@ -71,9 +118,27 @@ func New(cfg Config, mgr *workspace.Manager, sp *specs.Specs, nc *nats.Conn, log
 	meter := otel.Meter("gridrc/api")
 	edits, _ := meter.Int64Counter("gridrc.edits", metric.WithDescription("Accepted workspace writes"))
 	refused, _ := meter.Int64Counter("gridrc.refusals", metric.WithDescription("Refused workspace writes, by rule"))
-	return &Server{cfg: cfg, mgr: mgr, specs: sp, nc: nc, log: log, limiter: newLimiter(cfg.EditsPerMinute), askLimiter: &limiter{max: askPerHour, window: time.Hour, hits: map[string][]time.Time{}},
-		askIPLimiter:  &limiter{max: askPerHourPerIP, window: time.Hour, hits: map[string][]time.Time{}},
-		createLimiter: &limiter{max: createsPerHourPerIP, window: time.Hour, hits: map[string][]time.Time{}}, edits: edits, refused: refused}
+	return &Server{
+		cfg:           cfg,
+		mgr:           mgr,
+		specs:         sp,
+		nc:            nc,
+		log:           log,
+		limiter:       newLimiter(cfg.EditsPerMinute, time.Minute),
+		askLimiter:    newLimiter(askPerHour, time.Hour),
+		askIPLimiter:  newLimiter(askPerHourPerIP, time.Hour),
+		createLimiter: newLimiter(createsPerHourPerIP, time.Hour),
+		edits:         edits,
+		refused:       refused,
+		streams:       make(chan struct{}),
+	}
+}
+
+// CloseStreams ends every open SSE stream. Register it with
+// http.Server.RegisterOnShutdown: Shutdown does not cancel request contexts,
+// so without it a single open browser tab holds shutdown to its timeout.
+func (s *Server) CloseStreams() {
+	s.closeStream.Do(func() { close(s.streams) })
 }
 
 // Publisher returns the Deps.Publish function: workspace events go onto the
@@ -105,38 +170,49 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if rf, ok := refusal.As(err); ok {
-		s.refused.Add(r.Context(), 1, metric.WithAttributes(attribute.String("rule", rf.RuleID)))
-		code := http.StatusUnprocessableEntity
-		if rf.RuleID == "R53.workspace" {
-			code = http.StatusNotFound
-		}
-		if rf.RuleID == "R61.rate-limit" {
-			code = http.StatusTooManyRequests
-		}
-		writeJSON(w, code, map[string]any{"refusal": rf})
+		s.refused.Add(r.Context(), 1, metric.WithAttributes(attribute.String("rule", string(rf.RuleID))))
+		writeJSON(w, rf.RuleID.Kind().HTTPStatus(), map[string]any{"refusal": rf})
 		return
 	}
-	s.log.Error("request failed", "path", r.URL.Path, "err", err)
-	writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	// The detail can name files and internals, so it goes to the log only;
+	// the client gets the request ID to quote.
+	id := RequestID(r.Context())
+	s.log.ErrorContext(r.Context(), "request failed", "request_id", id, "route", r.Pattern, "err", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]any{
+		"error":     "internal error; quote request ID " + id,
+		"requestId": id,
+	})
 }
 
 func decode(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
-		return refusal.Newf("R35.body", "send a JSON body", "request body is not valid JSON: %v", err)
+		return refusal.Newf(refusal.BadBody, "send a JSON body", "request body is not valid JSON: %v", err)
 	}
 	return nil
 }
 
-// Handler returns the routed API, with the SPA as fallback.
+// workspaceHandler is a handler for a route under /api/w/{ws}/.
+type workspaceHandler func(http.ResponseWriter, *http.Request, *workspace.Workspace, *model.Persona)
+
+// Handler returns the routed API, with the SPA as fallback, wrapped in
+// request logging.
 func (s *Server) Handler(spa http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /api/meta", s.meta)
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
 
-	ws := func(pattern string, h func(http.ResponseWriter, *http.Request, *workspace.Workspace, *model.Persona)) {
-		mux.HandleFunc(pattern, s.withWorkspace(h))
+	// ws registers a workspace route; in hosted mode its writes count
+	// against the per-workspace edit limit.
+	ws := func(pattern string, h workspaceHandler) {
+		mux.HandleFunc(pattern, s.withWorkspace(h, true))
+	}
+	// wsUnlimited registers a workspace route exempt from the edit limit:
+	// switching persona changes no data, and AskMe has its own limits.
+	wsUnlimited := func(pattern string, h workspaceHandler) {
+		mux.HandleFunc(pattern, s.withWorkspace(h, false))
 	}
 	ws("GET /api/w/{ws}/state", s.state)
 	ws("GET /api/w/{ws}/events", s.events)
@@ -153,10 +229,10 @@ func (s *Server) Handler(spa http.Handler) http.Handler {
 	ws("POST /api/w/{ws}/experiments/{id}/promote", s.promote)
 	ws("GET /api/w/{ws}/experiments/{id}/trace", s.experimentTrace)
 	ws("POST /api/w/{ws}/reanalyse", s.reanalyse)
-	ws("POST /api/w/{ws}/askme", s.askMe)
+	wsUnlimited("POST /api/w/{ws}/askme", s.askMe)
 	ws("POST /api/w/{ws}/personas", s.addPersona)
 	ws("PATCH /api/w/{ws}/personas/{id}", s.setPersonaRole)
-	ws("POST /api/w/{ws}/personas/{id}/switch", s.switchPersona)
+	wsUnlimited("POST /api/w/{ws}/personas/{id}/switch", s.switchPersona)
 	ws("POST /api/w/{ws}/gamedays/{id}/signoff", s.signoff)
 	ws("POST /api/w/{ws}/gamedays/{id}/status", s.gamedayStatus)
 	ws("POST /api/w/{ws}/records/{id}/confirm", s.confirmRecord)
@@ -175,23 +251,63 @@ func (s *Server) Handler(spa http.Handler) http.Handler {
 	ws("POST /api/w/{ws}/pin", s.pin)
 	ws("DELETE /api/w/{ws}", s.deleteWorkspace)
 	mux.Handle("/", spa)
-	return mux
+	return s.logRequests(mux)
+}
+
+// healthz is the liveness probe: the process is up and serving.
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// readyz is the readiness probe: the event bus is connected and the data
+// directory accepts writes. It answers 503 with the reason otherwise.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	notReady := func(reason string, err error) {
+		s.log.WarnContext(r.Context(), "not ready", "reason", reason, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "reason": reason})
+	}
+	if !s.nc.IsConnected() {
+		notReady("event bus disconnected", nil)
+		return
+	}
+	if err := checkWritable(s.mgr.Config().Dir); err != nil {
+		notReady("data directory is not writable", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+// checkWritable creates and removes a temporary file in dir.
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".readyz-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return os.Remove(name)
 }
 
 func isWrite(r *http.Request) bool {
 	return r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete
 }
 
-func (s *Server) withWorkspace(h func(http.ResponseWriter, *http.Request, *workspace.Workspace, *model.Persona)) http.HandlerFunc {
+// withWorkspace resolves the {ws} path value and the acting persona (the
+// X-Persona header, else the default), and applies the hosted-mode edit
+// limit to writes when limited is true.
+func (s *Server) withWorkspace(h workspaceHandler, limited bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		wsp, err := s.mgr.Get(r.Context(), r.PathValue("ws"))
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		if isWrite(r) && !s.cfg.Local && !strings.HasSuffix(r.URL.Path, "/switch") && !strings.HasSuffix(r.URL.Path, "/askme") {
+		if limited && isWrite(r) && !s.cfg.Local {
 			if !s.limiter.allow(wsp.ID, time.Now()) {
-				s.fail(w, r, refusal.Newf("R61.rate-limit", "wait a minute; local mode has no limit",
+				s.fail(w, r, refusal.Newf(refusal.RateLimitEdits, "wait a minute; local mode has no limit",
 					"this workspace made more than %d edits in the last minute", s.cfg.EditsPerMinute))
 				return
 			}
@@ -201,7 +317,7 @@ func (s *Server) withWorkspace(h func(http.ResponseWriter, *http.Request, *works
 			p = wsp.Persona(id)
 		}
 		if p == nil {
-			p = wsp.Persona("P-1") // a fresh link opens as the SRE (brief R62)
+			p = wsp.Persona(defaultPersonaID)
 		}
 		h(w, r, wsp, p)
 	}
@@ -226,7 +342,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 		kinds = append(kinds, k)
 	}
 	sort.Strings(kinds)
-	writeJSON(w, 200, map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"hardRules": s.specs.HardRules, "params": params, "kinds": model.Kinds, "roles": model.Roles,
 		"rights": workspace.Rights(), "presets": workspace.Presets, "faultKinds": sim.FaultKinds, "faultKindList": kinds,
 		"signals": sim.Channels, "burnAlerts": s.specs.BurnAlerts, "local": s.cfg.Local, "sweepLimits": sim.SweepLimits,
@@ -241,7 +357,7 @@ const createsPerHourPerIP = 10
 
 func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.Local && !s.createLimiter.allow(s.clientIP(r), time.Now()) {
-		s.fail(w, r, refusal.Newf("R61.rate-limit", "reuse your workspace link, or try again later",
+		s.fail(w, r, refusal.Newf(refusal.RateLimitWorkspaces, "reuse your workspace link, or try again later",
 			"this address started %d workspaces in the last hour", createsPerHourPerIP))
 		return
 	}
@@ -250,39 +366,32 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "gridrc_ws", Value: wsp.ID, Path: "/", MaxAge: 30 * 86400, HttpOnly: false, SameSite: http.SameSiteLaxMode})
+	// Not HttpOnly: the landing page reads it to offer "continue".
+	http.SetCookie(w, &http.Cookie{Name: workspaceCookie, Value: wsp.ID, Path: "/", MaxAge: workspaceCookieMaxAge, HttpOnly: false, SameSite: http.SameSiteLaxMode})
 	writeJSON(w, http.StatusCreated, map[string]string{"id": wsp.ID})
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
 	st, d := wsp.Snapshot()
 	info, _ := s.mgr.Info(wsp.ID)
-	var job any
-	if j, ok := activeJob(wsp); ok {
-		job = j
+	var job *jobs.Job
+	if s.cfg.Jobs != nil {
+		if j, ok := s.cfg.Jobs.Active(wsp.ID); ok {
+			job = &j
+		}
 	}
-	writeJSON(w, 200, map[string]any{"state": st, "derived": d, "info": info, "job": job})
+	writeJSON(w, http.StatusOK, map[string]any{"state": st, "derived": d, "info": info, "job": job})
 }
 
-var jobLookup func(string) (any, bool)
-
-func activeJob(wsp *workspace.Workspace) (any, bool) {
-	if jobLookup == nil {
-		return nil, false
-	}
-	return jobLookup(wsp.ID)
-}
-
-// SetJobLookup wires the job queue's active-job lookup.
-func SetJobLookup(f func(string) (any, bool)) { jobLookup = f }
-
+// events streams the workspace's change events as server-sent events until
+// the client goes away or the server shuts down.
 func (s *Server) events(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		s.fail(w, r, fmt.Errorf("streaming unsupported"))
 		return
 	}
-	ch := make(chan []byte, 64)
+	ch := make(chan []byte, sseBuffer)
 	sub, err := s.nc.Subscribe(bus.Subject(wsp.ID, "events"), func(m *nats.Msg) {
 		select {
 		case ch <- m.Data:
@@ -297,14 +406,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, wsp *workspace.W
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(200)
+	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, ": connected\n\n")
 	fl.Flush()
-	tick := time.NewTicker(20 * time.Second)
+	tick := time.NewTicker(ssePing)
 	defer tick.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.streams:
 			return
 		case b := <-ch:
 			fmt.Fprintf(w, "data: %s\n\n", b)
@@ -350,7 +461,7 @@ func (s *Server) setParam(w http.ResponseWriter, r *http.Request, wsp *workspace
 		return
 	}
 	if body.Value == nil {
-		s.fail(w, r, refusal.New("R35.body", "value is required", "send {\"value\": <number>}"))
+		s.fail(w, r, refusal.New(refusal.BadBody, "value is required", "send {\"value\": <number>}"))
 		return
 	}
 	out, err := wsp.SetParam(r.Context(), p, r.PathValue("key"), *body.Value)
@@ -427,14 +538,14 @@ func (s *Server) promote(w http.ResponseWriter, r *http.Request, wsp *workspace.
 }
 
 func (s *Server) experimentTrace(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), traceTimeout)
 	defer cancel()
 	t, err := wsp.ExperimentTrace(ctx, r.PathValue("id"), r.URL.Query().Get("which"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 200, workspace.Decimate(t, 1500))
+	writeJSON(w, http.StatusOK, workspace.Decimate(t, tracePoints))
 }
 
 func (s *Server) reanalyse(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, p *model.Persona) {
@@ -448,7 +559,8 @@ func (s *Server) addPersona(w http.ResponseWriter, r *http.Request, wsp *workspa
 		s.fail(w, r, err)
 		return
 	}
-	// A name in the body is refused by AddPersona, never stored (D2).
+	// Personas are named by role only: AddPersona refuses a typed name
+	// rather than store one.
 	out, err := wsp.AddPersona(r.Context(), p, body.Name, body.Role)
 	s.respond(w, r, out, err)
 }
@@ -503,14 +615,15 @@ func (s *Server) staleNote(w http.ResponseWriter, r *http.Request, wsp *workspac
 	s.respond(w, r, out, err)
 }
 
-// deleteWorkspace deletes the workspace in the path immediately (D19). The
-// workspace is named by the path, never resolved from the cookie (C16).
+// deleteWorkspace deletes the workspace in the path immediately. The
+// workspace is named by the path, never resolved from the cookie, so a
+// cross-site request cannot pick the target.
 func (s *Server) deleteWorkspace(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, p *model.Persona) {
 	if err := s.mgr.Delete(wsp.ID, p); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "gridrc_ws", Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: workspaceCookie, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode})
 	s.respond(w, r, map[string]string{"deleted": wsp.ID}, nil)
 }
 
@@ -522,12 +635,12 @@ func (s *Server) preset(w http.ResponseWriter, r *http.Request, wsp *workspace.W
 var unsafeFilename = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // attachment is the Content-Disposition for a download. Every filename is
-// reduced to [A-Za-z0-9._-] and capped at 80 characters, whatever it was
-// built from (C2).
+// reduced to [A-Za-z0-9._-] and capped at maxFilenameLen characters,
+// whatever it was built from, so no header injection or path is possible.
 func attachment(name string) string {
 	n := unsafeFilename.ReplaceAllString(name, "_")
-	if len(n) > 80 {
-		n = n[:80]
+	if len(n) > maxFilenameLen {
+		n = n[:maxFilenameLen]
 	}
 	if n == "" {
 		n = "download"
@@ -536,14 +649,14 @@ func attachment(name string) string {
 }
 
 // export streams the workspace bundle: the state, then one trace at a time,
-// so a large export never sits in memory as a second, encoded copy (C7).
+// so a large export never sits in memory as a second, encoded copy.
 func (s *Server) export(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
 	bun := wsp.Export()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", attachment(fmt.Sprintf("workspace-%s.v%d.json", wsp.ID[:8], model.SchemaVersion)))
 	w.WriteHeader(http.StatusOK)
 	if err := workspace.WriteBundle(w, bun); err != nil {
-		s.log.Error("export stream", "err", err)
+		s.log.ErrorContext(r.Context(), "export stream", "request_id", RequestID(r.Context()), "err", err)
 	}
 }
 
@@ -565,7 +678,7 @@ func (s *Server) readCapped(w http.ResponseWriter, r *http.Request) ([]byte, err
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			return nil, refusal.Newf("R61.import-size", "split the file or trim traces", "imports are capped at %d MB", s.cfg.ImportMaxBytes>>20)
+			return nil, refusal.Newf(refusal.ImportSize, "split the file or trim traces", "imports are capped at %d MB", s.cfg.ImportMaxBytes>>20)
 		}
 		return nil, fmt.Errorf("read body: %w", err)
 	}
@@ -605,7 +718,7 @@ func (s *Server) importTrace(w http.ResponseWriter, r *http.Request, wsp *worksp
 	}
 	var ti workspace.TraceImport
 	if err := json.Unmarshal(b, &ti); err != nil {
-		s.fail(w, r, refusal.Newf("R35.body", "send a JSON body", "trace import body: %v", err))
+		s.fail(w, r, refusal.Newf(refusal.BadBody, "send a JSON body", "trace import body: %v", err))
 		return
 	}
 	out, err := wsp.ImportTrace(r.Context(), p, ti)
@@ -616,7 +729,7 @@ func (s *Server) trace(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 	id := r.PathValue("id")
 	t := wsp.TraceData(id)
 	if t == nil {
-		s.fail(w, r, refusal.Newf("R33.not-found", "pick a stored trace", "trace %s does not exist", id))
+		s.fail(w, r, refusal.Newf(refusal.NotFound, "pick a stored trace", "trace %s does not exist", id))
 		return
 	}
 	switch r.URL.Query().Get("format") {
@@ -635,12 +748,12 @@ func (s *Server) trace(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 	case "decimated":
 		n, _ := strconv.Atoi(r.URL.Query().Get("points"))
 		if n <= 0 {
-			n = 1500
+			n = tracePoints
 		}
-		writeJSON(w, 200, workspace.Decimate(t, n))
+		writeJSON(w, http.StatusOK, workspace.Decimate(t, n))
 	default:
 		w.Header().Set("Content-Disposition", attachment(fmt.Sprintf("%s.json", id)))
-		writeJSON(w, 200, t)
+		writeJSON(w, http.StatusOK, t)
 	}
 }
 
@@ -648,7 +761,7 @@ func (s *Server) sloExport(w http.ResponseWriter, r *http.Request, wsp *workspac
 	st, _ := wsp.Snapshot()
 	x := st.SLO(r.PathValue("id"))
 	if x == nil {
-		s.fail(w, r, refusal.Newf("R33.not-found", "pick an SLO", "%s does not exist", r.PathValue("id")))
+		s.fail(w, r, refusal.Newf(refusal.NotFound, "pick an SLO", "%s does not exist", r.PathValue("id")))
 		return
 	}
 	svc := ""
@@ -664,7 +777,7 @@ func (s *Server) sloExport(w http.ResponseWriter, r *http.Request, wsp *workspac
 	case "prometheus":
 		body, name = slo.PrometheusRules(x, svc, s.specs.BurnAlerts), x.Name+".rules.yaml"
 	default:
-		s.fail(w, r, refusal.New("R26.export", "unknown export format", "use openslo or prometheus"))
+		s.fail(w, r, refusal.New(refusal.ExportFormat, "unknown export format", "use openslo or prometheus"))
 		return
 	}
 	w.Header().Set("Content-Type", "application/yaml")
@@ -673,7 +786,7 @@ func (s *Server) sloExport(w http.ResponseWriter, r *http.Request, wsp *workspac
 }
 
 func (s *Server) resetCounts(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
-	writeJSON(w, 200, wsp.ResetCounts())
+	writeJSON(w, http.StatusOK, wsp.ResetCounts())
 }
 
 func (s *Server) reset(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, p *model.Persona) {
@@ -694,26 +807,38 @@ func (s *Server) pin(w http.ResponseWriter, r *http.Request, wsp *workspace.Work
 		return
 	}
 	info, _ := s.mgr.Info(wsp.ID)
-	writeJSON(w, 200, info)
+	writeJSON(w, http.StatusOK, info)
 }
 
-// limiter is a per-workspace sliding window of timestamps (brief R61): writes
-// per minute, or AskMe questions per hour.
+// limiter is a sliding-window rate limit per key (a workspace ID or a
+// visitor address): at most max hits in any window.
 type limiter struct {
-	mu     sync.Mutex
-	max    int
-	window time.Duration
-	hits   map[string][]time.Time
+	mu        sync.Mutex
+	max       int
+	window    time.Duration
+	hits      map[string][]time.Time
+	lastSweep time.Time
 }
 
-func newLimiter(max int) *limiter {
-	return &limiter{max: max, window: time.Minute, hits: map[string][]time.Time{}}
+func newLimiter(max int, window time.Duration) *limiter {
+	return &limiter{max: max, window: window, hits: map[string][]time.Time{}}
 }
 
+// allow records a hit for id at now and reports whether it is within the
+// limit. Once per window it also drops keys with no recent hits, so the map
+// stays bounded by the keys active in the last window.
 func (l *limiter) allow(id string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cut := now.Add(-l.window)
+	if now.Sub(l.lastSweep) >= l.window {
+		for k, h := range l.hits {
+			if len(h) == 0 || h[len(h)-1].Before(cut) {
+				delete(l.hits, k)
+			}
+		}
+		l.lastSweep = now
+	}
 	h := l.hits[id]
 	i := 0
 	for i < len(h) && h[i].Before(cut) {

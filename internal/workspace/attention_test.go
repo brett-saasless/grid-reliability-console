@@ -7,6 +7,7 @@ import (
 
 	"gridrc/internal/model"
 	"gridrc/internal/recompute"
+	"gridrc/internal/refusal"
 	"gridrc/internal/sim"
 	"gridrc/internal/workspace"
 )
@@ -30,7 +31,7 @@ func TestStaleResultsReadNotEvaluated(t *testing.T) {
 	if m := scorecard(t, w, "hazard-assertions"); m.State != recompute.MetricMeets {
 		t.Fatalf("seed hazard metric should meet its target, got %s", m.State)
 	}
-	if _, err := w.SetParam(context.Background(), w.Persona("P-1"), sim.PPollIntervalMs, 2000); err != nil {
+	if _, err := w.SetParam(context.Background(), w.Persona(pSRE), sim.PPollIntervalMs, 2000); err != nil {
 		t.Fatal(err)
 	}
 	m := scorecard(t, w, "hazard-assertions")
@@ -59,7 +60,7 @@ func TestNearlySpentBudgetIsAtRisk(t *testing.T) {
 func TestEveryPersonaCanReanalyse(t *testing.T) {
 	e := newEnv(t, workspace.Config{Local: true})
 	w := e.ws(t)
-	if _, err := w.Reanalyse(context.Background(), w.Persona("P-6")); err != nil {
+	if _, err := w.Reanalyse(context.Background(), w.Persona(pLeadership)); err != nil {
 		t.Fatalf("leadership should be able to re-analyse: %v", err)
 	}
 	e.q.Wait()
@@ -68,12 +69,12 @@ func TestEveryPersonaCanReanalyse(t *testing.T) {
 func TestConfirmationsNeedARationale(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	cee := w.Persona("P-3")
+	cee := w.Persona(pControlsEE)
 	_, err := w.ConfirmTier(ctx, cee, "LS-3", model.TierGameDay, "   ")
-	wantRule(t, err, "R62.rationale")
+	wantRule(t, err, refusal.ConfirmRationale)
 	// The role refusal still names itself before any missing reason.
-	_, err = w.ConfirmTier(ctx, w.Persona("P-2"), "LS-3", model.TierGameDay, "")
-	wantRule(t, err, "R62.controls-ee")
+	_, err = w.ConfirmTier(ctx, w.Persona(pInfra), "LS-3", model.TierGameDay, "")
+	wantRule(t, err, refusal.ConfirmControlsEE)
 	if _, err := w.ConfirmTier(ctx, cee, "LS-3", model.TierGameDay, "Supervised GameDay with an observer."); err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +91,12 @@ func TestConfirmationsNeedARationale(t *testing.T) {
 func TestPreviewWritesNothing(t *testing.T) {
 	w := newEnv(t, workspace.Config{Local: true}).ws(t)
 	ctx := context.Background()
-	if _, err := w.SetParam(ctx, w.Persona("P-1"), sim.PSoCFloor, 45); err != nil {
+	if _, err := w.SetParam(ctx, w.Persona(pSRE), sim.PSoCFloor, 45); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := w.Snapshot()
 	id := before.Pending[0].ID
-	im, err := w.PreviewPending(ctx, w.Persona("P-3"), id)
+	im, err := w.PreviewPending(ctx, w.Persona(pControlsEE), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,16 +107,16 @@ func TestPreviewWritesNothing(t *testing.T) {
 	if len(after.Pending) != 1 || len(after.Versions) != len(before.Versions) || len(after.Audit) != len(before.Audit) {
 		t.Fatal("a preview must not write")
 	}
-	if _, err := w.PreviewTier(ctx, w.Persona("P-2"), "LS-3", model.TierGameDay); err == nil {
+	if _, err := w.PreviewTier(ctx, w.Persona(pInfra), "LS-3", model.TierGameDay); err == nil {
 		t.Fatal("a preview by a role that cannot confirm should refuse")
 	}
 }
 
 // With auto re-analyse on, an edit's stale results catch up on their own.
 func TestAutoReanalyseAfterEdit(t *testing.T) {
-	e := newEnv(t, workspace.Config{Local: true}, 50*time.Millisecond)
+	e := newEnvWithAutoReanalyse(t, workspace.Config{Local: true}, 50*time.Millisecond)
 	w := e.ws(t)
-	if _, err := w.SetParam(context.Background(), w.Persona("P-1"), sim.PPollIntervalMs, 2000); err != nil {
+	if _, err := w.SetParam(context.Background(), w.Persona(pSRE), sim.PPollIntervalMs, 2000); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Minute)

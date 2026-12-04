@@ -1,15 +1,19 @@
-// Package workspace is the domain layer every write goes through, from the
-// UI, the API or an import (brief R35, Q1-EN-06): it checks edit rights,
-// validates against the CUE specs and the R10 hard rules, writes the
-// workspace's SQLite file, recomputes derived state and publishes what
-// changed. Workspaces are fully isolated: one database file each, and no
-// shared mutable state (brief R53).
+// Package workspace is the domain layer every write goes through, whether it
+// comes from the UI, the API or an import. It checks edit rights, validates
+// against the CUE specs and the safety hard rules, writes the workspace's
+// SQLite file, recomputes derived state and publishes what changed.
+//
+// Workspaces are fully isolated from each other: each has its own database
+// file, and they share no mutable state.
 package workspace
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,13 +31,20 @@ import (
 
 // Deps are the process-wide services a workspace uses.
 type Deps struct {
-	Specs        *specs.Specs
-	Bus          *bus.Bus
-	Clock        clock.Clock
-	Jobs         *jobs.Queue
-	Seed         func() (*model.State, map[string]*model.Trace, error)
+	// Specs holds the compiled CUE schemas and parameter definitions.
+	Specs *specs.Specs
+	// Bus is the embedded NATS bus the simulator and design-of-record use.
+	Bus *bus.Bus
+	// Clock supplies the time stamped on audit entries, results and events.
+	Clock clock.Clock
+	// Jobs runs simulation jobs, at most one per workspace.
+	Jobs *jobs.Queue
+	// Seed returns a fresh copy of the seed state and its traces.
+	Seed func() (*model.State, map[string]*model.Trace, error)
+	// SweepTimeout bounds one experiment run, including its sweep.
 	SweepTimeout time.Duration
-	Publish      func(wsID string, ev Event)
+	// Publish, if set, delivers each Event to the workspace's subscribers.
+	Publish func(wsID string, ev Event)
 	// AutoReanalyse is how long after an edit that leaves experiments stale
 	// the app re-analyses on its own; 0 turns it off (tests, the seed).
 	AutoReanalyse time.Duration
@@ -42,14 +53,17 @@ type Deps struct {
 	seedIDs  map[string]bool
 }
 
-// fromSeed reports whether a scenario or node id is one the seed defines,
-// read once from Seed (C1: those are the hard-rule items no edit may weaken).
+// fromSeed reports whether a loss scenario or node id is one the seed
+// defines. Seed items carry the hard rules that no edit may weaken. The seed
+// is read once; if it cannot be read, the set stays empty and every id is
+// treated as a seed id, so the check fails closed.
 func (d *Deps) fromSeed(id string) bool {
 	d.seedOnce.Do(func() {
 		d.seedIDs = map[string]bool{}
 		s, _, err := d.Seed()
 		if err != nil {
-			return // fail closed below: everything is treated as seed
+			slog.Error("workspace: cannot read seed; treating every id as seed", "err", err)
+			return
 		}
 		for _, ls := range s.LossScenarios {
 			d.seedIDs[ls.ID] = true
@@ -64,9 +78,11 @@ func (d *Deps) fromSeed(id string) bool {
 	return d.seedIDs[id]
 }
 
-// Event is pushed to the browser over SSE (via the workspace's NATS subject).
+// Event is pushed to the browser over SSE, via the workspace's NATS subject.
+// Type is "changed" after a write, "job" when a job's status moves, and
+// "reset" after the workspace is reset to the seed.
 type Event struct {
-	Type    string    `json:"type"` // changed | job | reset
+	Type    string    `json:"type"`
 	IDs     []string  `json:"ids,omitempty"`
 	Version int       `json:"version,omitempty"`
 	Summary string    `json:"summary,omitempty"`
@@ -76,10 +92,15 @@ type Event struct {
 
 // Outcome is returned by every successful write.
 type Outcome struct {
+	// Changes lists the ids whose derived state changed.
 	Changes []string `json:"changes"`
-	Version int      `json:"version"`
-	Summary string   `json:"summary"`
-	Extra   any      `json:"extra,omitempty"`
+	// Version is the design-of-record head version after the write.
+	Version int `json:"version"`
+	// Summary is the one-line description published with the change.
+	Summary string `json:"summary"`
+	// Extra carries operation-specific data. Writes that create an entity
+	// set it to map[string]string{"id": newID}.
+	Extra any `json:"extra,omitempty"`
 }
 
 // Workspace is one loaded workspace.
@@ -95,7 +116,7 @@ type Workspace struct {
 	derived *recompute.Derived
 	rep     *repCache
 	// deleted is set under mu when the manager removes the workspace, so a
-	// handler still holding it cannot write or reset the file back (D19).
+	// handler still holding it cannot write or reset the file back.
 	deleted bool
 	// cueDeadline, set under mu for the length of one import, makes every SLO
 	// compile in that import share specs.ImportCUEBudget.
@@ -131,7 +152,7 @@ func (w *Workspace) publish(ev Event) {
 
 // mutate runs fn on a clone of the state. If fn and the invariants pass, the
 // clone is written to SQLite, becomes current, and derived state is
-// recomputed. A refused edit never reaches the write step (brief R37).
+// recomputed. A refused edit never reaches the write step.
 //
 // The recompute slot is taken before w.mu, so waiting for one never stalls
 // this workspace's readers, and every path takes slot then lock in that order.
@@ -144,18 +165,23 @@ func (w *Workspace) mutate(ctx context.Context, summary string, fn func(s *model
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.deleted {
-		return nil, refusal.New("R53.workspace", "this workspace was deleted", "start a new workspace")
+		return nil, refusal.New(refusal.WorkspaceNotFound, "this workspace was deleted", "start a new workspace")
 	}
 	return w.mutateLocked(ctx, summary, fn)
 }
 
-// recomputeSlots caps concurrent recomputes across every workspace on the
-// machine (D12). An edit that cannot get a slot within recomputeWait is
-// refused with "retry" before anything is written, never queued unboundedly.
-// A finished job's write waits for a slot instead (jobWrite): its result was
-// already paid for, and a refusal would throw it away with nothing to retry.
-var recomputeSlots = make(chan struct{}, 4)
+// maxConcurrentRecomputes caps recomputes running at once across every
+// workspace on the machine, so one busy tenant cannot starve the others of CPU.
+const maxConcurrentRecomputes = 4
 
+// recomputeSlots is the semaphore behind maxConcurrentRecomputes. An edit
+// that cannot get a slot within recomputeWait is refused with "retry" before
+// anything is written, never queued unboundedly. A finished job's write waits
+// for a slot instead (see jobWrite): its result was already paid for, and a
+// refusal would throw it away with nothing to retry.
+var recomputeSlots = make(chan struct{}, maxConcurrentRecomputes)
+
+// recomputeWait is how long an interactive edit waits for a recompute slot.
 const recomputeWait = 250 * time.Millisecond
 
 type jobWriteKey struct{}
@@ -180,7 +206,7 @@ func acquireRecompute(ctx context.Context) (func(), error) {
 	case recomputeSlots <- struct{}{}:
 		return func() { <-recomputeSlots }, nil
 	case <-t.C:
-		return nil, refusal.New("R61.recompute-busy", "the machine is recomputing other workspaces", "retry in a moment")
+		return nil, refusal.New(refusal.RecomputeBusy, "the machine is recomputing other workspaces", "retry in a moment")
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -192,7 +218,7 @@ func (w *Workspace) mutateLocked(ctx context.Context, summary string, fn func(s 
 	if err := fn(s, nt); err != nil {
 		return nil, err
 	}
-	// Hard-rule status is one-way, whatever path made the write (C1). It is
+	// Hard-rule status is one-way, whatever path made the write. It is
 	// checked first so its refusal, not a side effect, names the rule.
 	if err := hardrules.CheckNoDowngrade(w.state, s, w.deps.fromSeed); err != nil {
 		return nil, err
@@ -270,7 +296,7 @@ func (w *Workspace) preview(fn func(s *model.State, nt map[string]*model.Trace) 
 			im.NewlyStale = append(im.NewlyStale, id)
 		}
 	}
-	sortStrings(im.NewlyStale)
+	slices.Sort(im.NewlyStale)
 	old := map[string]recompute.Metric{}
 	for _, m := range before.Scorecard {
 		old[m.ID] = m
@@ -292,21 +318,13 @@ func sameValue(a, b *float64) bool {
 	return *a == *b
 }
 
-func sortStrings(xs []string) {
-	for i := 1; i < len(xs); i++ {
-		for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
-			xs[j], xs[j-1] = xs[j-1], xs[j]
-		}
-	}
-}
-
 // autoPersona is the actor recorded on re-analyses the app starts itself.
 var autoPersona = &model.Persona{ID: "auto", Name: "Auto re-analyse", Role: model.RoleSRE}
 
 // scheduleAutoReanalyse queues a re-analyse a short while after an edit left
 // experiments stale, so derived results catch up without anyone pressing
-// Re-analyse (brief R9). Edits inside the delay fold into one run; a job
-// already running pushes it back. Callers hold w.mu.
+// Re-analyse. Edits inside the delay fold into one run; a job already running
+// pushes it back. Callers hold w.mu.
 func (w *Workspace) scheduleAutoReanalyse() {
 	if w.deps.AutoReanalyse <= 0 {
 		return
@@ -315,6 +333,15 @@ func (w *Workspace) scheduleAutoReanalyse() {
 		w.autoTimer.Stop()
 	}
 	w.autoTimer = time.AfterFunc(w.deps.AutoReanalyse, w.runAutoReanalyse)
+}
+
+// stopAutoReanalyseLocked cancels a pending automatic re-analyse. The manager
+// calls it, holding w.mu, before it closes the workspace's store.
+func (w *Workspace) stopAutoReanalyseLocked() {
+	if w.autoTimer != nil {
+		w.autoTimer.Stop()
+		w.autoTimer = nil
+	}
 }
 
 func (w *Workspace) runAutoReanalyse() {
@@ -330,7 +357,9 @@ func (w *Workspace) runAutoReanalyse() {
 		w.mu.Unlock()
 		return
 	}
-	_, _ = w.Reanalyse(context.Background(), autoPersona)
+	if _, err := w.Reanalyse(context.Background(), autoPersona); err != nil {
+		slog.Warn("workspace: automatic re-analyse not started", "workspace", w.ID, "err", err)
+	}
 }
 
 func hasStaleExperiment(s *model.State, d *recompute.Derived) bool {
@@ -435,21 +464,21 @@ func References(sp *specs.Specs, s *model.State) error {
 	for _, c := range checks {
 		for _, id := range c.ids {
 			if !c.exists(id) {
-				return refusal.Newf("RI."+c.kind+"."+c.field, fmt.Sprintf("point %s at an existing %s, or create %s first", c.field, c.target, id),
+				return refusal.Newf(refusal.MissingRef, fmt.Sprintf("point %s at an existing %s, or create %s first", c.field, c.target, id),
 					"%s.%s references %s %s, which does not exist", c.owner, c.field, c.target, id).With(c.owner, c.field)
 			}
 		}
 	}
 	for _, e := range s.Evidence {
 		if e.TraceID != "" && s.Trace(e.TraceID) == nil {
-			return refusal.Newf("RI.evidence.traceId", "import the trace first", "%s references trace %s, which does not exist", e.ID, e.TraceID).With(e.ID, "traceId")
+			return refusal.Newf(refusal.MissingRef, "import the trace first", "%s references trace %s, which does not exist", e.ID, e.TraceID).With(e.ID, "traceId")
 		}
 	}
 	for _, a := range s.Assertions {
 		for _, ref := range []string{a.DelayParamRef, a.Trigger.ParamRef, a.Response.ParamRef} {
 			if ref != "" {
 				if _, ok := sp.Params[ref]; !ok {
-					return refusal.Newf("RI.assertion.paramRef", "reference a parameter defined in specs/params.cue", "%s references parameter %s, which does not exist", a.ID, ref).With(a.ID, "paramRef")
+					return refusal.Newf(refusal.MissingRef, "reference a parameter defined in specs/params.cue", "%s references parameter %s, which does not exist", a.ID, ref).With(a.ID, "paramRef")
 				}
 			}
 		}
@@ -457,8 +486,9 @@ func References(sp *specs.Specs, s *model.State) error {
 	return nil
 }
 
-// Rights (brief R63). The UI hides what a persona cannot use; the server
-// still refuses it here, naming the rule.
+// rights maps each role to the edit areas it may change; "*" means every
+// area. The UI hides what a persona cannot use, and the server still refuses
+// it here, naming the rule.
 var rights = map[string][]string{
 	model.RoleSRE:         {"*"},
 	model.RoleInfra:       {"*"},
@@ -469,8 +499,8 @@ var rights = map[string][]string{
 	model.RoleProduct:     {},
 }
 
-// Rights returns the edit areas of each role, for the UI.
-func Rights() map[string][]string { return rights }
+// Rights returns a copy of the edit areas of each role, for the UI.
+func Rights() map[string][]string { return maps.Clone(rights) }
 
 // CanEdit reports whether a role may edit an area.
 func CanEdit(role, area string) bool {
@@ -484,7 +514,7 @@ func CanEdit(role, area string) bool {
 
 func checkRight(p *model.Persona, area, target string) error {
 	if p == nil {
-		return refusal.New("R62.persona", "no persona is signed in", "pick a persona in the top bar")
+		return refusal.New(refusal.NoPersona, "no persona is signed in", "pick a persona in the top bar")
 	}
 	if !CanEdit(p.Role, area) {
 		allowed := []string{}
@@ -493,7 +523,7 @@ func checkRight(p *model.Persona, area, target string) error {
 				allowed = append(allowed, r)
 			}
 		}
-		return refusal.Newf("R63.edit-rights", "switch to a persona with role "+strings.Join(allowed, " or "),
+		return refusal.Newf(refusal.EditRights, "switch to a persona with role "+strings.Join(allowed, " or "),
 			"%s (%s) cannot edit %s", p.Name, p.Role, area).With(target, "")
 	}
 	return nil
@@ -535,11 +565,9 @@ func toMap(v any) (map[string]any, error) {
 	return m, json.Unmarshal(b, &m)
 }
 
-func derive(w *Workspace) *recompute.Derived {
-	return recompute.Derive(w.state, w.deps.Specs, w.traceSource())
-}
-
-func changesOrAll(before *recompute.Derived, w *Workspace) []string {
+// changesSince lists what changed between before and the current derived
+// state, or nil when there is no earlier state to compare with.
+func (w *Workspace) changesSince(before *recompute.Derived) []string {
 	if before == nil {
 		return nil
 	}

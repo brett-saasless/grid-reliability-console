@@ -44,6 +44,10 @@ const (
 	maxTotalChars = 24_000
 	maxAnswer     = 2_000 // output tokens per answer
 	concurrent    = 2
+
+	// charsPerToken is a conservative characters-per-token estimate, used
+	// only to book an answer's worst-case cost before the API reports usage.
+	charsPerToken = 3
 )
 
 // Turn is one message of a conversation, as the browser keeps it. The server
@@ -64,6 +68,10 @@ type Config struct {
 }
 
 // Service is safe for concurrent use.
+//
+// Spend is tracked in memory, so the budget starts afresh whenever the
+// process restarts (a deploy, or a host that stops idle machines). Treat the
+// budget as a per-process guard and set a hard spend limit on the API key.
 type Service struct {
 	cfg    Config
 	client anthropic.Client
@@ -224,7 +232,7 @@ func (s *Service) Ask(ctx context.Context, turns []Turn, onText func(string)) (R
 	}
 	// The most this answer can cost: the knowledge pack written to cache,
 	// the conversation, and a full-length answer.
-	booked := Weighted(int64(chars/3), int64(len(Knowledge)/3), 0, maxAnswer)
+	booked := Weighted(int64(chars/charsPerToken), int64(len(Knowledge)/charsPerToken), 0, maxAnswer)
 	if !s.reserve(booked) {
 		return Result{}, ErrBudget
 	}

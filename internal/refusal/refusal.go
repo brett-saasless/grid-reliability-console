@@ -1,5 +1,5 @@
 // Package refusal defines the typed error every refused edit carries: the rule
-// that fired, its ID, and what would make the edit allowed (brief R37).
+// that fired, its ID, and what would make the edit allowed.
 package refusal
 
 import (
@@ -9,7 +9,7 @@ import (
 
 // Refusal is a rule-bearing refusal. It is never a generic error.
 type Refusal struct {
-	RuleID  string `json:"ruleId"`
+	RuleID  Code   `json:"ruleId"`
 	Message string `json:"message"`
 	Fix     string `json:"fix"`
 	Target  string `json:"target,omitempty"`
@@ -22,12 +22,12 @@ func (r *Refusal) Error() string {
 }
 
 // New builds a refusal.
-func New(rule, msg, fix string) *Refusal {
+func New(rule Code, msg, fix string) *Refusal {
 	return &Refusal{RuleID: rule, Message: msg, Fix: fix}
 }
 
 // Newf builds a refusal with a formatted message.
-func Newf(rule, fix, format string, args ...any) *Refusal {
+func Newf(rule Code, fix, format string, args ...any) *Refusal {
 	return &Refusal{RuleID: rule, Message: fmt.Sprintf(format, args...), Fix: fix}
 }
 
@@ -46,11 +46,3 @@ func As(err error) (*Refusal, bool) {
 	}
 	return nil, false
 }
-
-// Hard rule IDs. These rules live outside the design of record and no
-// persona, insight, edit or import can change them (brief R10, R65).
-const (
-	RuleThermalRunaway = "R10.thermal-runaway"
-	RuleOTZone         = "R10.ot-zone"
-	RuleHardReadOnly   = "R10.read-only"
-)

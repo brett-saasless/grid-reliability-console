@@ -232,7 +232,7 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 	s.Experiments[0].BlastRadius = "Fault run: SoC falls below the 50 % floor while DR continues on stale telemetry. Design change: EMS treats telemetry older than the freshness bound as unknown and holds discharge; the floor holds."
 	s.Experiments[1].Patches = []model.Patch{{Param: sim.PRejectExpired, Value: 1}}
 	s.Experiments[1].BlastRadius = "Fault run: ~70 MW discharged for minutes after window close (H-4). Design change: EMS rejects setpoints past their validUntil and stops at window close."
-	s.Experiments[3].BlastRadius = "No twin-side design change prevents a suppressed BMS trip; this stays a hardware protection and fire-code matter (R10.thermal-runaway). Kept as a simulation-only regression."
+	s.Experiments[3].BlastRadius = "No twin-side design change prevents a suppressed BMS trip; this stays a hardware protection and fire-code matter (hard.thermal-runaway). Kept as a simulation-only regression."
 	s.Experiments[6].Sweep = &model.Sweep{Runs: 24, Seed: 7, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 7200, Max: 14400}, {Target: "F-7.atS", Min: 300, Max: 3000}}}
 	s.Experiments[6].Patches = []model.Patch{{Param: sim.PPlausibilityCheck, Value: 1}}
 	s.Experiments[6].BlastRadius = "Sweep found floor breaches when the register freezes early in long events. Design change: EMS cross-checks SoC against integrated PCS power and holds discharge on disagreement."
@@ -495,7 +495,7 @@ func Build(ctx context.Context, sp *specs.Specs, b *bus.Bus, log func(string)) (
 	}
 	_ = step("direct edit ramp", nil)
 	// Each seeded sign-off carries the reason a controls/EE engineer or SRE
-	// would give for it (R62): the rationale is what makes it a decision.
+	// would give for it: the rationale is what makes it a decision.
 	why := map[string]string{
 		model.TierGameDay:        "Supervised GameDay is as far as the OT-zone rule allows; abort criteria and a controls/EE observer cover it.",
 		model.TierSimulationOnly: "Touches PCS or BESS behaviour the twin has not been validated for; keep it in simulation until commissioning data confirms the model.",

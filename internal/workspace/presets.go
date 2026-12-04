@@ -8,7 +8,7 @@ import (
 	"gridrc/internal/sim"
 )
 
-// Preset is a named scenario the evaluator can apply in one click (brief R36).
+// Preset is a named scenario the evaluator can apply in one click.
 // Presets apply through the same domain operations as manual edits, so they
 // are validated, audited and recomputed the same way.
 type Preset struct {
@@ -17,7 +17,7 @@ type Preset struct {
 	Description string `json:"description"`
 }
 
-// Presets lists the available presets.
+// Presets is the catalogue ApplyPreset accepts, in display order.
 var Presets = []Preset{
 	{"dr-during-rollout", "DR event during a rollout", "Activates DR event EVT-1, so the deploy-safety panel holds every rollout. Try starting RO-1."},
 	{"spent-budget", "authn error budget spent", "Raises authn's observed 30-day bad-event ratio past its objective, exhausting the budget and holding authn rollouts."},
@@ -37,13 +37,16 @@ func (w *Workspace) ApplyPreset(ctx context.Context, p *model.Persona, id string
 			obs = append(obs, x.Observed...)
 		}
 		w.mu.Unlock()
+		// authnSpentBadRatio puts authn's 30-day bad-event ratio past its
+		// objective, which exhausts the error budget.
+		const authnSpentBadRatio = 0.0012
 		if obs == nil {
-			return nil, refusal.New("R36.preset", "SLO-2 (authn) is missing from this workspace", "reset to seed first")
+			return nil, refusal.New(refusal.SLOPreset, "SLO-2 (authn) is missing from this workspace", "reset to seed first")
 		}
 		var out []any
 		for _, o := range obs {
 			if o.Window == "30d" {
-				o.BadRatio = 0.0012
+				o.BadRatio = authnSpentBadRatio
 			}
 			out = append(out, map[string]any{"window": o.Window, "badRatio": o.BadRatio, "source": o.Source})
 		}
@@ -53,5 +56,5 @@ func (w *Workspace) ApplyPreset(ctx context.Context, p *model.Persona, id string
 	case "low-soc":
 		return w.Patch(ctx, p, "live", "LIVE-1", map[string]any{"socPercent": 42.0})
 	}
-	return nil, refusal.Newf("R36.preset", "pick a preset from the list", "%q is not a preset", id)
+	return nil, refusal.Newf(refusal.SLOPreset, "pick a preset from the list", "%q is not a preset", id)
 }

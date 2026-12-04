@@ -1,15 +1,18 @@
-// Package designofrecord owns the versioned design of record (brief R65):
+// Package designofrecord owns the versioned design of record:
 // model versions, re-validation against the stored traces that validated
-// them (R64), the R23 fidelity gate and gated promotion with the head-moved
+// them, the fidelity gate (an insight from an unvalidated model needs a
+// confirming trace-bearing record) and gated promotion with the head-moved
 // refusal. There is never a three-way merge.
 package designofrecord
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 
+	"gridrc/internal/assert"
 	"gridrc/internal/bus"
 	"gridrc/internal/evidence"
 	"gridrc/internal/model"
@@ -20,11 +23,11 @@ import (
 )
 
 // TraceSource returns sample data for a stored trace.
-type TraceSource func(id string) *model.Trace
+type TraceSource = recompute.TraceSource
 
 // Validate re-runs a version against each candidate trace and sets its
 // validation status. A version stays validated only if it reproduces every
-// trace within the stated tolerance (brief R64, gap G2).
+// trace within the stated tolerance.
 func Validate(ctx context.Context, b *bus.Bus, wsID string, s *model.State, v *model.ModelVersion, candidates []string, traces TraceSource) error {
 	tol := v.Params[sim.PToleranceRMSEPercent]
 	v.Reproductions = nil
@@ -86,9 +89,7 @@ func NewVersion(ctx context.Context, b *bus.Bus, wsID string, s *model.State, no
 	}
 	nv := &model.ModelVersion{Version: head.Version + 1, CreatedAtMs: nowMs, CauseKind: causeKind, CauseRef: causeRef,
 		Summary: summary, ActorName: actor.Name, ActorRole: actor.Role, Params: map[string]float64{}, TwinValidated: twinValidated}
-	for k, v := range head.Params {
-		nv.Params[k] = v
-	}
+	maps.Copy(nv.Params, head.Params)
 	for _, k := range model.SortedKeys(changes) {
 		if nv.Params[k] != changes[k] {
 			nv.Changes = append(nv.Changes, model.ParamChange{Param: k, From: nv.Params[k], To: changes[k]})
@@ -132,40 +133,43 @@ type GateResult struct {
 
 // CheckPromotion applies every promotion rule in order: edit rights, the
 // head-moved refusal, a current design run, the safety-rule role rule, and
-// the R23/R64 fidelity gate.
+// the fidelity gate.
 func CheckPromotion(s *model.State, e *model.Experiment, persona *model.Persona) (GateResult, error) {
 	var g GateResult
-	if persona == nil || !model.Contains([]string{model.RoleSRE, model.RoleInfra, model.RoleControlsEE}, persona.Role) {
+	if persona == nil || !model.Contains(model.EditorRoles, persona.Role) {
 		who := "no persona"
 		if persona != nil {
 			who = persona.Name + " (" + persona.Role + ")"
 		}
-		return g, refusal.Newf("R63.edit-rights", "switch to an SRE, infra or controls/EE persona", "%s cannot promote insights", who).With(e.ID, "stage")
+		return g, refusal.Newf(refusal.EditRights, "switch to an SRE, infra or controls/EE persona", "%s cannot promote insights", who).With(e.ID, "stage")
 	}
 	if e.Stage == "promoted" {
-		return g, refusal.Newf("R22.already-promoted", "start a new experiment for a further change", "%s was already promoted as v%d", e.ID, e.PromotedVersion).With(e.ID, "stage")
+		return g, refusal.Newf(refusal.PromoteDone, "start a new experiment for a further change", "%s was already promoted as v%d", e.ID, e.PromotedVersion).With(e.ID, "stage")
 	}
 	if len(e.Patches) == 0 {
-		return g, refusal.New("R65.no-patches", e.ID+" has no design change to promote", "add a patch in blast-radius analysis and run it in the twin").With(e.ID, "patches")
+		return g, refusal.New(refusal.PromoteNoPatches, e.ID+" has no design change to promote", "add a patch in blast-radius analysis and run it in the twin").With(e.ID, "patches")
 	}
 	head := s.Head()
+	if head == nil {
+		return g, fmt.Errorf("no design of record")
+	}
 	if e.StartedOnVersion != head.Version {
-		return g, refusal.Newf("R65.head-moved", "re-run on current head",
+		return g, refusal.Newf(refusal.PromoteHeadMoved, "re-run on current head",
 			"the design of record moved from v%d to v%d since %s started; there is no merge", e.StartedOnVersion, head.Version, e.ID).With(e.ID, "stage")
 	}
 	if e.DesignResult == nil || e.DesignResult.ModelVersion != head.Version || e.DesignResult.Basis["design-of-record"] != recompute.ExperimentBasis(s, e, true)["design-of-record"] {
-		return g, refusal.New("R22.design-run", e.ID+" has no current twin run of its design change", "run the design change in the twin on the current head").With(e.ID, "designResult")
+		return g, refusal.New(refusal.PromoteNoDesignRun, e.ID+" has no current twin run of its design change", "run the design change in the twin on the current head").With(e.ID, "designResult")
 	}
 	for _, o := range e.DesignResult.Assertions {
-		if o.Verdict == "fail" {
-			return g, refusal.Newf("R22.design-fails", "iterate the design change in the twin until its assertions pass",
+		if o.Verdict == assert.Fail {
+			return g, refusal.Newf(refusal.PromoteDesignFails, "iterate the design change in the twin until its assertions pass",
 				"the design change still fails %s in %d of %d runs", o.AssertionID, o.Fail, e.DesignResult.Runs).With(e.ID, "designResult")
 		}
 	}
 	for _, p := range e.Patches {
 		if strings.HasPrefix(p.Param, "safety.") || p.Param == sim.PBMSTripC {
 			if persona.Role != model.RoleControlsEE {
-				return g, refusal.Newf("R65.safety-rule-controls-ee", "switch to a controls/EE persona to promote",
+				return g, refusal.Newf(refusal.ConfirmSafetyRule, "switch to a controls/EE persona to promote",
 					"%s changes parametric safety rule %s; only controls/EE can confirm it", e.ID, p.Param).With(e.ID, "patches")
 			}
 		}
@@ -175,24 +179,24 @@ func CheckPromotion(s *model.State, e *model.Experiment, persona *model.Persona)
 		return g, nil
 	}
 	if e.ConfirmingRecordID == "" {
-		return g, refusal.Newf("R23.fidelity-gate", "link a confirming trace-bearing GameDay or commissioning record, or validate the model first",
+		return g, refusal.Newf(refusal.PromoteFidelityGate, "link a confirming trace-bearing GameDay or commissioning record, or validate the model first",
 			"head v%d is unvalidated: an insight from an unvalidated model needs a confirming GameDay or commissioning test", head.Version).With(e.ID, "confirmingRecordId")
 	}
-	traceID, ucas, asserts, ok, why := evidence.ConfirmingRecord(s, e.ConfirmingRecordID)
-	if !ok {
-		return g, refusal.New("R64.trace-only", why, "use a seeded or imported trace-bearing record, confirmed by a correctly-roled persona").With(e.ID, "confirmingRecordId")
+	rec, err := evidence.ConfirmingRecord(s, e.ConfirmingRecordID)
+	if err != nil {
+		return g, refusal.New(refusal.EvidenceTraceOnly, err.Error(), "use a seeded or imported trace-bearing record, confirmed by a correctly-roled persona").With(e.ID, "confirmingRecordId")
 	}
 	related := false
-	for _, u := range ucas {
+	for _, u := range rec.UCAIDs {
 		related = related || model.Contains(e.UCAIDs, u)
 	}
-	for _, a := range asserts {
+	for _, a := range rec.AssertionIDs {
 		related = related || model.Contains(e.AssertionIDs, a)
 	}
 	if !related {
-		return g, refusal.Newf("R23.unrelated-record", "link a record that covers one of this experiment's UCAs or assertions",
+		return g, refusal.Newf(refusal.EvidenceUnrelated, "link a record that covers one of this experiment's UCAs or assertions",
 			"%s covers none of %s's UCAs or assertions", e.ConfirmingRecordID, e.ID).With(e.ID, "confirmingRecordId")
 	}
-	g.Gate, g.ExtraTraceIDs = "trace-evidence", []string{traceID}
+	g.Gate, g.ExtraTraceIDs = "trace-evidence", []string{rec.TraceID}
 	return g, nil
 }

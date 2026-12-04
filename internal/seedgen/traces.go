@@ -1,11 +1,3 @@
-// Package seedgen builds the versioned seed fixture (domain pack Q1-ST-05:
-// fixtures/seed is edited only through this generator or the in-app export).
-//
-// Seeded "recorded" traces come from the analytic generator in this file,
-// which shares no code with internal/sim's twin model, so a model version's
-// validation against a seeded trace never checks the twin against its own
-// output (brief R64). Every seeded record is generated mock data, labelled
-// fictional.
 package seedgen
 
 import (

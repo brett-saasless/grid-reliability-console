@@ -1,6 +1,5 @@
-// Package hardrules owns the R10 hard rules' protection against change
-// (brief R10, R65; security finding C1). The rules themselves are fixed in
-// code (internal/tiers) and their text is embedded at build time
+// Package hardrules protects the hard safety rules against change. The
+// rules themselves are fixed in code (internal/tiers) and their text is embedded at build time
 // (specs/hardrules.cue, checked by digest at load). What an evaluator can
 // edit is the model the rules read: scenario flags, linked faults, node
 // zones. This package makes hard-rule status one-way, so no edit, import or
@@ -36,16 +35,16 @@ func CheckNoDowngrade(prev, next *model.State, seed Protected) error {
 		}
 		nls := next.Scenario(ls.ID)
 		if nls == nil {
-			return refusal.Newf(refusal.RuleHardReadOnly, "keep the scenario, or reset the workspace to seed",
+			return refusal.Newf(refusal.HardReadOnly, "keep the scenario, or reset the workspace to seed",
 				"%s is under a hard rule and cannot be deleted", ls.ID).With(ls.ID, "")
 		}
 		nf := tiers.FactsOf(next, nls)
 		if pf.FireDefeating && !nf.FireDefeating {
-			return refusal.Newf(refusal.RuleHardReadOnly, "keep its thermal-runaway and fire-protection flags and its fire-defeating faults, or reset to seed",
+			return refusal.Newf(refusal.HardReadOnly, "keep its thermal-runaway and fire-protection flags and its fire-defeating faults, or reset to seed",
 				"%s could induce thermal runaway or defeat fire protection; that classification is simulation-only forever and no edit or import can remove it", ls.ID).With(ls.ID, "thermalRunaway")
 		}
 		if pf.ReachesOT && !nf.ReachesOT {
-			return refusal.Newf(refusal.RuleHardReadOnly, "keep the scenario's path to the OT zone",
+			return refusal.Newf(refusal.HardReadOnly, "keep the scenario's path to the OT zone",
 				"%s reaches an OT zone; no edit or import can take it out of the OT-zone rule", ls.ID).With(ls.ID, "faultIds")
 		}
 	}
@@ -55,11 +54,11 @@ func CheckNoDowngrade(prev, next *model.State, seed Protected) error {
 		}
 		nn := next.Node(n.ID)
 		if n.Zone == "OT" && (nn == nil || nn.Zone != "OT") {
-			return refusal.Newf(refusal.RuleHardReadOnly, "keep the node in the OT zone",
+			return refusal.Newf(refusal.HardReadOnly, "keep the node in the OT zone",
 				"%s is an OT-zone node; its zone is fixed by the OT-zone rule and it cannot be relabelled or removed", n.ID).With(n.ID, "zone")
 		}
 		if n.PlantAsset != "" && n.PlantAsset != "none" && (nn == nil || nn.PlantAsset != n.PlantAsset) {
-			return refusal.Newf(refusal.RuleHardReadOnly, "keep the node's plant asset",
+			return refusal.Newf(refusal.HardReadOnly, "keep the node's plant asset",
 				"%s is plant asset %s; the controls/EE confirmation rule depends on it, so it cannot be relabelled or removed", n.ID, n.PlantAsset).With(n.ID, "plantAsset")
 		}
 	}
@@ -69,8 +68,8 @@ func CheckNoDowngrade(prev, next *model.State, seed Protected) error {
 // SelfTest proves on the seed, at boot, that the hard rules hold: every
 // fire-defeating scenario refuses GameDay and software chaos for every
 // persona role, and clearing its flags and faults is refused as a
-// downgrade. A failure stops the server (R21: a rule that cannot be shown
-// to work is not trusted).
+// downgrade. A failure stops the server: a rule that cannot be shown to
+// work is not trusted.
 func SelfTest(seed *model.State) error {
 	found := 0
 	for _, ls := range seed.LossScenarios {

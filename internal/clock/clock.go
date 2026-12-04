@@ -1,5 +1,6 @@
 // Package clock is the one injectable clock. Simulator, evaluator and tier
-// code never call time.Now; they take a Clock (domain pack Q1-EN-01).
+// code never call time.Now; they take a Clock, so runs are deterministic and
+// tests can freeze or advance time.
 package clock
 
 import (

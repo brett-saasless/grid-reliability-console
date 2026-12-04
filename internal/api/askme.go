@@ -20,37 +20,41 @@ const (
 	askPerHourPerIP = 40
 )
 
+// askMaxBody caps an AskMe request body; askme.Validate then applies the
+// per-message and per-conversation limits.
+const askMaxBody = 64 << 10
+
 // askMe streams an AskMe answer as newline-delimited JSON:
 // {"t":"text","v":"..."} pieces, then one {"t":"done",...} or
 // {"t":"error","v":"..."}. The conversation arrives with each request and is
 // never stored.
 func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, _ *model.Persona) {
 	if s.cfg.AskMe == nil {
-		s.fail(w, r, refusal.New("R66.askme-off", "AskMe is not set up on this server", "the server needs an Anthropic API key"))
+		s.fail(w, r, refusal.New(refusal.AskMeOff, "AskMe is not set up on this server", "the server needs an Anthropic API key"))
 		return
 	}
 	var body struct {
 		Messages []askme.Turn `json:"messages"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, askMaxBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		s.fail(w, r, refusal.New("R66.askme-input", "the question could not be read", "send {messages: [{role, text}]}"))
+		s.fail(w, r, refusal.New(refusal.AskMeInput, "the question could not be read", "send {messages: [{role, text}]}"))
 		return
 	}
 	if err := askme.Validate(body.Messages); err != nil {
-		s.fail(w, r, refusal.New("R66.askme-input", err.Error(), "shorten or restart the conversation"))
+		s.fail(w, r, refusal.New(refusal.AskMeInput, err.Error(), "shorten or restart the conversation"))
 		return
 	}
 	if !s.askIPLimiter.allow(s.clientIP(r), time.Now()) {
-		s.fail(w, r, refusal.Newf("R61.rate-limit", "try again later", "this address asked AskMe %d questions in the last hour", askPerHourPerIP))
+		s.fail(w, r, refusal.Newf(refusal.RateLimitAskMe, "try again later", "this address asked AskMe %d questions in the last hour", askPerHourPerIP))
 		return
 	}
 	if !s.askLimiter.allow(wsp.ID, time.Now()) {
-		s.fail(w, r, refusal.Newf("R61.rate-limit", "try again later", "this workspace asked AskMe %d questions in the last hour", askPerHour))
+		s.fail(w, r, refusal.Newf(refusal.RateLimitAskMe, "try again later", "this workspace asked AskMe %d questions in the last hour", askPerHour))
 		return
 	}
 	if s.cfg.AskMe.Remaining() <= 0 {
-		s.fail(w, r, refusal.New("R66.askme-budget", askme.ErrBudget.Error(), "try again in a few hours"))
+		s.fail(w, r, refusal.New(refusal.AskMeBudget, askme.ErrBudget.Error(), "try again in a few hours"))
 		return
 	}
 
@@ -74,7 +78,7 @@ func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 		if errors.Is(err, askme.ErrBusy) || errors.Is(err, askme.ErrBudget) {
 			msg = err.Error()
 		} else {
-			s.log.Error("askme failed", "err", err)
+			s.log.ErrorContext(r.Context(), "askme failed", "request_id", RequestID(r.Context()), "err", err)
 		}
 		send(map[string]string{"t": "error", "v": msg})
 		return

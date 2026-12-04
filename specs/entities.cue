@@ -1,7 +1,7 @@
 package specs
 
 // Entity schemas. Every edit, from the UI, the API or an import, is unified
-// with the matching definition before it is written (brief R35, R48).
+// with the matching definition before it is written.
 
 #ID: string & =~"^[A-Z]+-[A-Za-z0-9-]+$"
 #Text: string & !=""

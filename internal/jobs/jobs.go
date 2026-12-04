@@ -1,4 +1,4 @@
-// Package jobs is the global simulation job queue (brief R61): one job per
+// Package jobs is the process-wide simulation job queue: one job per
 // workspace, at most N simulation jobs at once across the machine, each with
 // a wall-clock timeout. Wall time is allowed here, at the process edge; the
 // simulator itself only reads its virtual clock.
@@ -15,13 +15,25 @@ import (
 	"gridrc/internal/refusal"
 )
 
+// Status is a job's lifecycle state.
+type Status string
+
+// Job states. A job moves queued -> running -> one of the three final states.
+const (
+	StatusQueued     Status = "queued"
+	StatusRunning    Status = "running"
+	StatusDone       Status = "done"
+	StatusFailed     Status = "failed"
+	StatusIncomplete Status = "incomplete" // timed out; partial results discarded
+)
+
 // Job is one queued or running simulation job.
 type Job struct {
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspaceId"`
 	Kind        string `json:"kind"`
 	Label       string `json:"label"`
-	Status      string `json:"status"` // queued | running | done | failed | incomplete
+	Status      Status `json:"status"`
 	Done        int    `json:"done"`
 	Total       int    `json:"total"`
 	Error       string `json:"error,omitempty"`
@@ -61,10 +73,10 @@ func (q *Queue) Submit(wsID, kind, label string, timeout time.Duration, run RunF
 	q.mu.Lock()
 	if j, busy := q.active[wsID]; busy {
 		q.mu.Unlock()
-		return Job{}, refusal.Newf("R61.one-job", "wait for it to finish; progress shows in the job bar",
+		return Job{}, refusal.Newf(refusal.JobBusy, "wait for it to finish; progress shows in the job bar",
 			"this workspace already has a %s job (%s) %s", j.Kind, j.Label, j.Status)
 	}
-	j := &Job{ID: fmt.Sprintf("JOB-%d", q.seq.Add(1)), WorkspaceID: wsID, Kind: kind, Label: label, Status: "queued"}
+	j := &Job{ID: fmt.Sprintf("JOB-%d", q.seq.Add(1)), WorkspaceID: wsID, Kind: kind, Label: label, Status: StatusQueued}
 	q.active[wsID] = j
 	q.waiting = append(q.waiting, j)
 	q.renumber()
@@ -95,7 +107,7 @@ func (q *Queue) execute(j *Job, timeout time.Duration, run RunFunc, notify Notif
 	select {
 	case q.sem <- struct{}{}:
 	case <-q.base.Done():
-		q.finish(j, "failed", "server shutting down", notify)
+		q.finish(j, StatusFailed, "server shutting down", notify)
 		return
 	}
 	defer func() { <-q.sem }()
@@ -107,7 +119,7 @@ func (q *Queue) execute(j *Job, timeout time.Duration, run RunFunc, notify Notif
 		}
 	}
 	q.renumber()
-	j.Status, j.Position = "running", 0
+	j.Status, j.Position = StatusRunning, 0
 	snap := *j
 	q.mu.Unlock()
 	notify(snap)
@@ -125,15 +137,15 @@ func (q *Queue) execute(j *Job, timeout time.Duration, run RunFunc, notify Notif
 	}()
 	switch {
 	case err == nil:
-		q.finish(j, "done", "", notify)
+		q.finish(j, StatusDone, "", notify)
 	case errors.Is(err, ErrIncomplete):
-		q.finish(j, "incomplete", err.Error(), notify)
+		q.finish(j, StatusIncomplete, err.Error(), notify)
 	default:
-		q.finish(j, "failed", err.Error(), notify)
+		q.finish(j, StatusFailed, err.Error(), notify)
 	}
 }
 
-func (q *Queue) finish(j *Job, status, msg string, notify Notify) {
+func (q *Queue) finish(j *Job, status Status, msg string, notify Notify) {
 	q.mu.Lock()
 	j.Status, j.Error = status, msg
 	if q.active[j.WorkspaceID] == j {
@@ -157,3 +169,20 @@ func (q *Queue) Active(wsID string) (Job, bool) {
 
 // Wait blocks until all jobs finish (tests and shutdown).
 func (q *Queue) Wait() { q.wg.Wait() }
+
+// WaitTimeout waits for all jobs to finish, or for d to pass. It reports
+// whether every job finished. Jobs observe the queue's base context, so
+// cancelling it first makes running jobs return promptly.
+func (q *Queue) WaitTimeout(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		q.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
