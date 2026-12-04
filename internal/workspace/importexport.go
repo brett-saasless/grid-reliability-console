@@ -209,6 +209,7 @@ func (w *Workspace) Import(ctx context.Context, p *model.Persona, bun *Bundle) (
 		w.cueDeadline = time.Now().Add(specs.ImportCUEBudget)
 		defer func() { w.cueDeadline = time.Time{} }()
 		in := bun.State.Clone()
+		fillParamDefaults(w.deps.Specs, in)
 		planAsOf := in.Meta.PlanAsOfMs
 		in.Meta = s.Meta
 		if planAsOf != 0 {
@@ -644,4 +645,22 @@ func (w *Workspace) ResetCounts() map[string]int {
 	s := w.state
 	return map[string]int{"ucas": len(s.UCAs), "lossScenarios": len(s.LossScenarios), "experiments": len(s.Experiments),
 		"versions": len(s.Versions), "evidence": len(s.Evidence), "personas": len(s.Personas), "auditEntries": len(s.Audit)}
+}
+
+// fillParamDefaults gives every design version any parameter added since it
+// was saved, at its spec default, so workspaces and export files from before
+// a new parameter (such as the curtailment ladder's) still run. It never
+// changes a value already set.
+func fillParamDefaults(sp *specs.Specs, s *model.State) {
+	defs := sp.Defaults()
+	for _, v := range s.Versions {
+		if v.Params == nil {
+			v.Params = map[string]float64{}
+		}
+		for k, d := range defs {
+			if _, ok := v.Params[k]; !ok {
+				v.Params[k] = d
+			}
+		}
+	}
 }

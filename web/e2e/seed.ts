@@ -10,7 +10,7 @@ export const PERSONAS = {
 } as const;
 
 export const SEED = {
-  ucaCount: 10,
+  ucaCount: 12,
   openIncident: "INC-2",
   budgetAtRiskService: "SVC-2",
   // Building plan, measured against the scenario's own date.

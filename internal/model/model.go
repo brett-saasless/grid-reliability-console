@@ -114,6 +114,10 @@ type Building struct {
 	EnergizeAtMs    int64  `json:"energizeAtMs,omitempty"`
 	Customer        string `json:"customer,omitempty"`
 	WorkloadProfile string `json:"workloadProfile,omitempty"`
+	// FlexLoadPercent is the share of IT load the tenant contracted as
+	// flexible (curtailable during a DR event); the rest is firm. Nil means
+	// not agreed yet.
+	FlexLoadPercent *float64 `json:"flexLoadPercent,omitempty"`
 }
 
 // Service is an owned or adjacent software service.

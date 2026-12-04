@@ -36,7 +36,8 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "P-7", Name: "Pia", Role: model.RoleProduct, Avatar: model.RoleProduct},
 	}
 	loadSrc := map[string]string{"itLoadMW": "Role research: ~50 MW compute per building, used as a parameter", "mechLoadMW": "Role research: ~20 MW other load, used as a parameter",
-		"bessPowerMW": "Parameter; sources disagree on BESS sizing", "bessDurationH": "Parameter; 4 h reported, sizing is a conflict"}
+		"bessPowerMW": "Parameter; sources disagree on BESS sizing", "bessDurationH": "Parameter; 4 h reported, sizing is a conflict",
+		"flexLoadPercent": "Parameter, assumed: share of IT load the tenant contracted as flexible; the rest is firm"}
 	s.Sites = []*model.Site{
 		{ID: "SITE-1", Name: "Larch Hollow campus", Utility: "Ashgrove Valley Power (fictional)", Status: "commissioning", Sources: map[string]string{"status": fic}},
 		{ID: "SITE-2", Name: "Corran Flats campus", Utility: "Tessel River Electric Co-op (fictional)", Status: "pre-operational", Sources: map[string]string{"status": "No site of the real company operates today; fictional"}},
@@ -44,9 +45,9 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 	}
 	s.Buildings = []*model.Building{
 		{ID: "B-1", SiteID: "SITE-1", Name: "Larch Hollow DH1", ITLoadMW: 50, MechLoadMW: 20, BESSPowerMW: 75, BESSDurationH: 4, Status: "commissioning", Sources: loadSrc,
-			EnergizeAtMs: 1800464400000, Customer: "Ostara AI (fictional tenant)", WorkloadProfile: "ai-variable"},
+			EnergizeAtMs: 1800464400000, Customer: "Ostara AI (fictional tenant)", WorkloadProfile: "ai-variable", FlexLoadPercent: f64(30)},
 		{ID: "B-2", SiteID: "SITE-1", Name: "Larch Hollow DH2", ITLoadMW: 50, MechLoadMW: 20, BESSPowerMW: 75, BESSDurationH: 4, Status: "commissioning", Sources: loadSrc,
-			EnergizeAtMs: 1805130000000, Customer: "Halden Cloud (fictional tenant)", WorkloadProfile: "mixed"},
+			EnergizeAtMs: 1805130000000, Customer: "Halden Cloud (fictional tenant)", WorkloadProfile: "mixed", FlexLoadPercent: f64(15)},
 		{ID: "B-3", SiteID: "SITE-2", Name: "Corran Flats DH1", ITLoadMW: 50, MechLoadMW: 20, BESSPowerMW: 75, BESSDurationH: 4, Status: "pre-operational", Sources: loadSrc,
 			EnergizeAtMs: 1822410000000, Customer: "unassigned", WorkloadProfile: "traditional"},
 		{ID: "B-4", SiteID: "SITE-3", Name: "HIL emulator bay", ITLoadMW: 0, MechLoadMW: 0.4, BESSPowerMW: 0, BESSDurationH: 0, Status: "lab",
@@ -74,6 +75,10 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "N-BMS", Name: "BMS", Type: "controller", Zone: "OT", PlantAsset: "BESS", Layer: 4},
 		{ID: "N-BESS", Name: "BESS (LFP strings)", Type: "process", Zone: "OT", PlantAsset: "BESS", Layer: 5},
 		{ID: "N-POI", Name: "Building bus / point of interconnection", Type: "process", Zone: "OT", PlantAsset: "none", Layer: 5},
+		{ID: "N-TENANT", Name: "Tenant workload scheduler (server power caps)", Type: "controller", Zone: "external", PlantAsset: "none", Layer: 4,
+			Notes: "The tenant decides which flexible work waits; only the flexible share of IT load may be capped"},
+		{ID: "N-CHW", Name: "Chilled-water plant controller", Type: "controller", Zone: "OT", PlantAsset: "none", Layer: 4,
+			Notes: "Supply temperature may rise only within the limit agreed with the tenant"},
 	}
 	s.ControlActions = []*model.ControlAction{
 		{ID: "CA-1", Name: "DR event signal", FromID: "N-UTIL", ToID: "N-EDGE", Via: "utility API (simulated)"},
@@ -83,6 +88,8 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "CA-5", Name: "String isolation", FromID: "N-BMS", ToID: "N-BESS", Via: "contactor"},
 		{ID: "CA-6", Name: "Rollout", FromID: "N-CICD", ToID: "N-SVC", Via: "progressive rollout"},
 		{ID: "CA-7", Name: "Forward DR event", FromID: "N-EDGE", ToID: "N-DISP", Via: "NATS"},
+		{ID: "CA-8", Name: "Server power cap (flexible load)", FromID: "N-EMS", ToID: "N-TENANT", Via: "tenant power-cap API (simulated)"},
+		{ID: "CA-9", Name: "Chilled-water supply temperature setpoint", FromID: "N-EMS", ToID: "N-CHW", Via: "BACnet write (simulated)"},
 	}
 	s.Feedback = []*model.Feedback{
 		{ID: "FB-1", Name: "SoC register", FromID: "N-BESS", ToID: "N-BRIDGE", Via: "Modbus poll"},
@@ -91,6 +98,7 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "FB-4", Name: "PCS power readback", FromID: "N-PCS", ToID: "N-EMS", Via: "Modbus read"},
 		{ID: "FB-5", Name: "POI meter import", FromID: "N-POI", ToID: "N-EMS", Via: "revenue meter"},
 		{ID: "FB-6", Name: "Error budget and health", FromID: "N-SVC", ToID: "N-CICD", Via: "Prometheus"},
+		{ID: "FB-7", Name: "Applied server power caps", FromID: "N-TENANT", ToID: "N-EMS", Via: "tenant power-cap API (simulated)"},
 	}
 	s.Losses = []*model.Loss{
 		{ID: "L-1", Title: "Loss of IT load (customer outage)"},
@@ -104,6 +112,7 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "H-3", Title: "Facility load not returned to the grid within the restore bound after a disturbance", Severity: "critical", LossIDs: []string{"L-2", "L-1"}},
 		{ID: "H-4", Title: "BESS discharges outside a dispatch window or beyond the dispatched amount", Severity: "marginal", LossIDs: []string{"L-2", "L-3"}},
 		{ID: "H-5", Title: "Cell temperature exceeds the BMS trip point without isolation", Severity: "catastrophic", LossIDs: []string{"L-3", "L-4"}},
+		{ID: "H-6", Title: "Firm IT load is capped or shed during a DR event", Severity: "critical", LossIDs: []string{"L-1"}},
 	}
 	u := func(id, ca, typ, text, ctx string, hz ...string) *model.UCA {
 		return &model.UCA{ID: id, ControlActionID: ca, Type: typ, Text: text, Context: ctx, HazardIDs: hz}
@@ -119,9 +128,11 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		u("UCA-8", "CA-4", "duration", "PCS stops support before voltage recovers (trip on a long dip)", "dip longer than ride-through capability", "H-3"),
 		u("UCA-9", "CA-5", "not-provided", "BMS does not isolate a string when cell temperature exceeds the trip point", "cooling degraded during discharge", "H-5"),
 		u("UCA-10", "CA-6", "provided", "pipeline rolls out an owned service during an active DR event", "DR event starting", "H-1"),
+		u("UCA-11", "CA-8", "not-provided", "EMS does not cap flexible servers when the battery cannot carry the rest of the DR event above its reserve", "DR event longer than the battery alone can cover", "H-1", "H-2"),
+		u("UCA-12", "CA-8", "provided", "EMS caps servers below the firm IT load", "curtailment ladder at its last step", "H-6"),
 	}
 	ls := func(id, uca, text, class, phase, window string, faults ...string) *model.LossScenario {
-		return &model.LossScenario{ID: id, UCAID: uca, Text: text, EventClass: class, Phase: phase, TimingWindow: window, FaultIDs: faults}
+		return &model.LossScenario{ID: id, UCAID: uca, Text: text, EventClass: class, Phase: phase, TimingWindow: window, FaultIDs: append([]string{}, faults...)}
 	}
 	s.LossScenarios = []*model.LossScenario{
 		ls("LS-1", "UCA-1", "Setpoint dropped between dispatch-gateway and EMS at DR start; retries exhausted", "failure", "coping", "60 s DR window", "F-1"),
@@ -139,6 +150,9 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		ls("LS-13", "UCA-9", "Cooling loss during a long discharge with the BMS trip suppressed", "disaster", "anticipation", "long DR event", "F-13", "F-14"),
 		ls("LS-14", "UCA-10", "api-gateway rollout restarts pods as the DR signal arrives", "failure", "anticipation", "rollout window", "F-15"),
 		ls("LS-15", "UCA-9", "Cooling loss during a long discharge; BMS isolates as designed", "disruption", "anticipation", "long DR event", "F-13"),
+		ls("LS-16", "UCA-11", "A 90-minute DR event drains the battery alone to its backup reserve after about 76 minutes, and grid import returns", "failure", "anticipation", "long DR event"),
+		ls("LS-17", "UCA-11", "The tenant's scheduler ignores server power caps; the cooling step alone cannot close the gap", "failure", "coping", "long DR event", "F-18"),
+		ls("LS-18", "UCA-12", "The ladder caps total IT load instead of only the flexible share", "failure", "anticipation", "long DR event"),
 	}
 	s.LossScenarios[12].ThermalRunaway, s.LossScenarios[12].FireProtectionDefeat = true, true
 	s.LossScenarios[14].ThermalRunaway = true
@@ -164,6 +178,7 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		fl("F-15", "api-gateway rollout pod restarts", sim.FServiceOutage, "software-chaos", "N-GW", map[string]float64{"atS": 70, "durationMs": 20000}, "Parameter, assumed"),
 		fl("F-16", "Lost end-of-window setpoint", sim.FSetpointLost, "software-chaos", "N-DISP", map[string]float64{"atS": 3660, "durationMs": 20000}, "Parameter, assumed"),
 		fl("F-17", "0.5 pu dip, 800 ms", sim.FVoltageDip, "twin", "N-POI", map[string]float64{"atS": 120, "durationMs": 800, "depthPU": 0.5}, "Parameter: beyond the 500 ms PCS capability parameter"),
+		fl("F-18", "Tenant ignores server power caps", sim.FPowerCapIgnored, "twin", "N-TENANT", map[string]float64{"atS": 60, "durationMs": 7200000}, "Parameter, assumed: the caps API accepts the request but the scheduler does not apply it"),
 	}
 	s.Faults[10].Canonical = true
 	s.Assertions = []*model.Assertion{
@@ -191,14 +206,25 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "AS-8", Title: "+10 % voltage step: facility stays on the grid (≥ 95 % import) within 2 s, held 10 s", HazardIDs: []string{"H-3"},
 			Trigger: model.Condition{Signal: "voltage_pu", Op: ">=", Value: 1.08}, DelayBoundMs: 2000,
 			Response: model.Condition{Signal: "grid_import_mw", Op: ">=", SignalRef: "firm_import_ref_mw", Factor: 0.95}, HoldMs: 10000, Source: "NERC Level 3: ±10 % voltage commissioning test"},
+		{ID: "AS-9", Title: "DR: grid import at or under the limit for the whole event, within 60 s of the signal (events up to 4 h)", HazardIDs: []string{"H-1"},
+			Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1}, DelayBoundMs: 60000, DelayParamRef: sim.PDRCurtailWithinMs,
+			Response: model.Condition{Signal: "dr_import_over_limit_mw", Op: "<=", Value: 0}, HoldMs: 14400000,
+			Source: "Public reporting: grid draw cut to as little as zero within a minute of a utility signal, held for the event"},
+		{ID: "AS-10", Title: "DR: firm IT load stays served for the whole event (events up to 4 h)", HazardIDs: []string{"H-6"},
+			Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1},
+			Response: model.Condition{Signal: "it_load_served_mw", Op: ">=", SignalRef: "firm_it_load_mw", Factor: 1}, HoldMs: 14400000,
+			Source: "Firm and flexible power: firm load keeps its availability target; only flexible work waits"},
 	}
 	dr1h := model.SimScenario{DRStartS: 60, DRDurationS: 3600, HorizonS: 4560}
 	dr2h := model.SimScenario{DRStartS: 60, DRDurationS: 7200, HorizonS: 8160}
+	// dr90's horizon covers AS-9 and AS-10's full 4 h hold even when a sweep
+	// shortens the event to 1 h (a sweep moves the horizon with the event).
+	dr90 := model.SimScenario{DRStartS: 60, DRDurationS: 5400, HorizonS: 16400}
 	ex := func(id, title string, ucas, lss, faults, asserts []string, sc model.SimScenario, hyp, baseline string) *model.Experiment {
 		return &model.Experiment{ID: id, Title: title, UCAIDs: ucas, LossScenarioIDs: lss, FaultIDs: faults, AssertionIDs: asserts,
 			Hypothesis: hyp, Baseline: baseline, Scenario: sc, Patches: []model.Patch{}, Stage: "hypothesis", StartedOnVersion: 1}
 	}
-	l := func(x ...string) []string { return x }
+	l := func(x ...string) []string { return append([]string{}, x...) } // never nil: a list, not null, in JSON
 	s.Experiments = []*model.Experiment{
 		ex("EXP-1", "Stale SoC telemetry during a 2 h DR event", l("UCA-5"), l("LS-7"), l("F-6"), l("AS-2", "AS-1"), dr2h,
 			"If the bridge stops publishing 30 min into a 2 h DR event, the EMS keeps discharging on stale SoC and breaches the reserve floor.",
@@ -227,6 +253,12 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		ex("EXP-9", "api-gateway rollout during DR start", l("UCA-10"), l("LS-14"), l("F-15"), l("AS-1"), dr1h,
 			"Pod restarts 10 s after the DR signal do not affect curtailment, because dispatch completes first.",
 			"No rollout."),
+		ex("EXP-10", "90-minute DR event: battery, then cooling, then server caps", l("UCA-11", "UCA-12"), l("LS-16", "LS-18"), l(), l("AS-9", "AS-10", "AS-1", "AS-2"), dr90,
+			"With the battery alone, a 90-minute event drains it to the backup reserve after about 76 minutes and grid import returns. Raising the chilled-water supply temperature, then capping flexible servers, lets the battery last the event while firm IT load stays served.",
+			"One-hour events: the battery alone holds grid import at the limit."),
+		ex("EXP-11", "Tenant ignores server power caps during a 90-minute DR event", l("UCA-11"), l("LS-17"), l("F-18"), l("AS-9", "AS-10"), dr90,
+			"The ladder depends on the tenant applying the caps. If the scheduler ignores them, the cooling step alone cannot close the gap and the battery reaches its reserve before the event ends.",
+			"Caps applied: the ladder holds the event."),
 	}
 	s.Experiments[0].Patches = []model.Patch{{Param: sim.PFreshnessCheck, Value: 1}}
 	s.Experiments[0].BlastRadius = "Fault run: SoC falls below the 50 % floor while DR continues on stale telemetry. Design change: EMS treats telemetry older than the freshness bound as unknown and holds discharge; the floor holds."
@@ -236,6 +268,11 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 	s.Experiments[6].Sweep = &model.Sweep{Runs: 24, Seed: 7, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 7200, Max: 14400}, {Target: "F-7.atS", Min: 300, Max: 3000}}}
 	s.Experiments[6].Patches = []model.Patch{{Param: sim.PPlausibilityCheck, Value: 1}}
 	s.Experiments[6].BlastRadius = "Sweep found floor breaches when the register freezes early in long events. Design change: EMS cross-checks SoC against integrated PCS power and holds discharge on disagreement."
+	s.Experiments[9].Patches = []model.Patch{{Param: sim.PLadderEnabled, Value: 1}}
+	s.Experiments[9].BlastRadius = "Fault-free run: the battery alone reaches its 50 % reserve 76 minutes into the event and grid import returns to about 70 MW. Design change: the curtailment ladder sheds about 5 MW of cooling, then caps about 8 MW of the 15 MW flexible IT load; import holds at the limit for the whole event and the 35 MW of firm IT load stays served. The sweep over 1–2.5 h events finds the limit: with all 5 MW of cooling and 15 MW of flexible load shed, the battery lasts about 106 minutes (passed up to 105, failed from 115). Longer events need more flexible load, a lower reserve or more battery."
+	s.Experiments[9].Sweep = &model.Sweep{Runs: 12, Seed: 13, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 3600, Max: 9000}}}
+	s.Experiments[10].Patches = []model.Patch{{Param: sim.PLadderEnabled, Value: 1}}
+	s.Experiments[10].BlastRadius = "With the ladder on and the caps ignored, only the cooling step applies; the battery reaches its reserve before the event ends. The ladder needs the tenant's caps acknowledged, not just requested."
 	s.Experiments[2].Sweep = &model.Sweep{Runs: 20, Seed: 11, Ranges: []model.SweepRange{{Target: "F-11.depthPU", Min: 0.3, Max: 0.7}, {Target: "F-11.durationMs", Min: 50, Max: 400}}}
 
 	// Seeded traces from the independent generator.
@@ -519,7 +556,8 @@ func Build(ctx context.Context, sp *specs.Specs, b *bus.Bus, log func(string)) (
 	for _, r := range []struct {
 		id      string
 		patched bool
-	}{{"EXP-2", false}, {"EXP-2", true}, {"EXP-3", false}, {"EXP-4", false}, {"EXP-5", false}, {"EXP-7", false}, {"EXP-7", true}, {"EXP-8", false}, {"EXP-9", false}} {
+	}{{"EXP-2", false}, {"EXP-2", true}, {"EXP-3", false}, {"EXP-4", false}, {"EXP-5", false}, {"EXP-7", false}, {"EXP-7", true}, {"EXP-8", false}, {"EXP-9", false},
+		{"EXP-10", false}, {"EXP-10", true}, {"EXP-11", false}, {"EXP-11", true}} {
 		if err := run(r.id, r.patched); err != nil {
 			return nil, err
 		}

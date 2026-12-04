@@ -157,3 +157,27 @@ func TestSelfTests(t *testing.T) {
 		t.Fatal("expected a malformed assertion to fail its self-test")
 	}
 }
+
+// A response that starts holding and breaks later is reported where it broke.
+func TestFirstViolationIsWhereTheHoldBroke(t *testing.T) {
+	tr := model.NewTrace("t", map[string]string{"dr_active": "bool", "x": "MW"})
+	for _, s := range []struct {
+		t     int64
+		dr, x float64
+	}{{0, 0, 5}, {1000, 1, 5}, {2000, 1, 0}, {60000, 1, 0}, {77000, 1, 9}, {90000, 1, 0}, {200000, 0, 0}} {
+		tr.Append(s.t, map[string]float64{"dr_active": s.dr, "x": s.x})
+	}
+	a := &model.Assertion{ID: "A", Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1}, DelayBoundMs: 5000,
+		Response: model.Condition{Signal: "x", Op: "<=", Value: 0}, HoldMs: 100000}
+	r, err := Evaluate(a, tr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != Fail || r.FirstViolationMs != 77000 {
+		t.Fatalf("got %s at %d ms, want fail at 77000 ms where the hold broke", r.Verdict, r.FirstViolationMs)
+	}
+	a.DelayBoundMs = 500 // the response never starts within the bound
+	if r, _ := Evaluate(a, tr, nil); r.Verdict != Fail || r.FirstViolationMs != 1500 {
+		t.Fatalf("got %s at %d ms, want fail at the 1500 ms deadline", r.Verdict, r.FirstViolationMs)
+	}
+}

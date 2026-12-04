@@ -147,9 +147,13 @@ func Evaluate(a *model.Assertion, tr *model.Trace, params map[string]float64) (R
 		t0 := tr.T[i]
 		deadline := t0 + delay
 		ok, pending := false, false
+		firstTrue := -1 // first sample in the window where the response held
 		for j := i; j < n && tr.T[j] <= deadline; j++ {
 			if !resp[j] {
 				continue
+			}
+			if firstTrue < 0 {
+				firstTrue = j
 			}
 			t1 := tr.T[j]
 			// last index with T <= t1+hold
@@ -173,7 +177,7 @@ func Evaluate(a *model.Assertion, tr *model.Trace, params map[string]float64) (R
 			continue
 		}
 		res.Verdict = Fail
-		res.FirstViolationMs = deadline
+		res.FirstViolationMs = firstMiss(resp, tr.T, firstTrue, deadline)
 		res.Detail = fmt.Sprintf("triggered at %d ms; response did not hold for %d ms starting within %d ms", t0, hold, delay)
 		return res, nil
 	}
@@ -274,4 +278,21 @@ func SelfTest(a *model.Assertion, params map[string]float64) (goodVerdict, badVe
 		return "", "", err
 	}
 	return g.Verdict, b.Verdict, nil
+}
+
+// firstMiss is when the response first missed its bound: the first false
+// sample after it started holding, or the deadline when it never started
+// within the delay bound. A long hold that breaks late (a battery reaching
+// its reserve 77 minutes into an event) is reported where it broke, not at
+// the start of the window.
+func firstMiss(resp []bool, t []int64, firstTrue int, deadline int64) int64 {
+	if firstTrue < 0 {
+		return deadline
+	}
+	for k := firstTrue + 1; k < len(resp); k++ {
+		if !resp[k] {
+			return t[k]
+		}
+	}
+	return deadline
 }

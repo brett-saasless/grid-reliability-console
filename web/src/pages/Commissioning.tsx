@@ -183,6 +183,8 @@ function BuildingCard({
         {" · "}Tenant: {b.customer ?? "unassigned"}
         {" · "}
         {profileLabel[b.workloadProfile ?? ""] ?? "profile not set"}
+        {" · "}
+        {loadSplit(b)}
       </p>
       <div className="row mb-8">
         <div
@@ -250,6 +252,15 @@ function BuildingCard({
       </table>
     </section>
   );
+}
+
+// loadSplit says how much of a building's IT load is firm and how much the
+// tenant contracted as flexible (curtailable in a DR event).
+function loadSplit(b: Building): string {
+  if (b.flexLoadPercent === undefined) return "firm/flexible split not agreed";
+  const flex = (b.itLoadMW * b.flexLoadPercent) / 100;
+  const firm = b.itLoadMW - flex;
+  return flex === 0 ? `${firm} MW firm IT` : `${firm} MW firm + ${flex} MW flexible IT`;
 }
 
 export default function Commissioning() {
@@ -395,9 +406,10 @@ export default function Commissioning() {
       )}
 
       <p className="small muted mt-16">
-        Scope: the twin models the BESS, PCS, PLC points and the grid tie. Switchgear, generators, UPS and
-        cooling plant appear here only through their commissioning tests and owners, not as simulated
-        equipment. "Passed" means a recorded test graded pass; this view shows evidence and coverage and never
+        Scope: the twin models the BESS, PCS, PLC points, the grid tie and the curtailment ladder (chilled-water
+        setpoint, then server power caps on flexible load). The battery is the backup power source; there is no
+        diesel generator. Switchgear and UPS appear here only through their commissioning tests and owners, not
+        as simulated equipment. "Passed" means a recorded test graded pass; this view shows evidence and coverage and never
         claims compliance.
       </p>
     </>

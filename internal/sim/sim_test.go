@@ -21,6 +21,7 @@ func testParams() map[string]float64 {
 		PHeatingCPerS: 0.012, PCoolingPerS: 0.0012, PAmbientC: 25, PBMSTripC: 55,
 		PSoCFloor: 50, PFreshnessMs: 5000, PDRImportLimitMW: 0, PDRCurtailWithinMs: 60000, PRideThroughRestoreMs: 100,
 		PToleranceRMSEPercent: 5,
+		PFlexLoadPercent: 30, PLadderEnabled: 0, PCoolingShed: 25, PCoolingRampS: 60, PServerCapRampS: 10,
 	}
 }
 
@@ -207,5 +208,72 @@ func TestConcurrentRunsSamePrefixStayIsolated(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatalf("concurrent run: %v", err)
 		}
+	}
+}
+
+// A 90-minute DR event outlasts the battery alone at a 50 % reserve; the
+// curtailment ladder holds grid import at the limit for the whole event
+// while firm IT load stays served; and when the tenant ignores the server
+// power caps, cooling alone is not enough.
+var wholeEvent = &model.Assertion{ID: "AS-9", Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1},
+	DelayParamRef: PDRCurtailWithinMs, Response: model.Condition{Signal: "dr_import_over_limit_mw", Op: "<=", Value: 0}, HoldMs: 14_400_000}
+var firmServed = &model.Assertion{ID: "AS-10", Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1},
+	Response: model.Condition{Signal: "it_load_served_mw", Op: ">=", SignalRef: "firm_it_load_mw", Factor: 1}, HoldMs: 14_400_000}
+
+func longEvent(faults ...FaultSpec) Scenario {
+	return Scenario{HorizonMs: 14_580_000, DRStartMs: 60_000, DRDurationMs: 5_400_000, Faults: faults, RecordEveryMs: 1000}
+}
+
+func maxOf(xs []float64) float64 {
+	m := xs[0]
+	for _, x := range xs {
+		m = max(m, x)
+	}
+	return m
+}
+
+func TestCurtailmentLadder(t *testing.T) {
+	off := testParams()
+	tr, err := Run(t.Context(), testBus, "ws.t.run.ladder-off", off, longEvent(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := eval(t, wholeEvent, tr, off); v != assert.Fail {
+		t.Fatalf("battery alone through a 90 min event: %s, want fail", v)
+	}
+	if s := maxOf(tr.Channels["server_cap_mw"]) + maxOf(tr.Channels["cooling_shed_mw"]); s != 0 {
+		t.Fatalf("ladder off but %g MW shed", s)
+	}
+
+	on := testParams()
+	on[PLadderEnabled] = 1
+	tr, err = Run(t.Context(), testBus, "ws.t.run.ladder-on", on, longEvent(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*model.Assertion{wholeEvent, firmServed, drImport} {
+		if v := eval(t, a, tr, on); v != assert.Pass {
+			t.Fatalf("ladder on, %s: %s", a.ID, v)
+		}
+	}
+	cool, caps := maxOf(tr.Channels["cooling_shed_mw"]), maxOf(tr.Channels["server_cap_mw"])
+	if cool < 4.9 || caps <= 0 || caps > 15 {
+		t.Fatalf("ladder order: cooling %g MW (want its 5 MW max first), caps %g MW (want some, at most the 15 MW flexible share)", cool, caps)
+	}
+	last := len(tr.T) - 1
+	if tr.Channels["cooling_shed_mw"][last] != 0 || tr.Channels["server_cap_mw"][last] != 0 {
+		t.Fatal("the ladder must release after the event")
+	}
+
+	tr, err = Run(t.Context(), testBus, "ws.t.run.ladder-ignored", on,
+		longEvent(FaultSpec{ID: "F-18", Kind: FPowerCapIgnored, Params: map[string]float64{"atS": 60, "durationMs": 7_200_000}}), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := eval(t, wholeEvent, tr, on); v != assert.Fail {
+		t.Fatalf("caps ignored: %s, want fail", v)
+	}
+	if c := maxOf(tr.Channels["server_cap_mw"]); c != 0 {
+		t.Fatalf("caps ignored but %g MW capped", c)
 	}
 }

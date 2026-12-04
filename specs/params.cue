@@ -22,6 +22,8 @@ params: [string]: #ParamDef
 params: {
 	"building.itLoadMW": {unit: "MW", kind: "plant", label: "IT load per building", min: 1, max: 300, default: 50,
 		source: "Public reporting: about 50 MW of compute per building (one press source); used as a parameter"}
+	"building.flexLoadPercent": {unit: "%", kind: "plant", label: "Flexible share of IT load", min: 0, max: 100, default: 30,
+		source: "Parameter, assumed: share of the tenant's IT load contracted as flexible (curtailable batch AI work); the rest is firm and is never capped"}
 	"building.mechLoadMW": {unit: "MW", kind: "plant", label: "Mechanical load per building", min: 0, max: 150, default: 20,
 		source: "Public reporting: about 20 MW of other load (HVAC etc.); used as a parameter"}
 	"bess.ratedPowerMW": {unit: "MW", kind: "plant", label: "BESS rated power", min: 1, max: 500, default: 75,
@@ -52,6 +54,14 @@ params: {
 		source: "Design choice"}
 	"ems.importMarginMW": {unit: "MW", kind: "design", label: "EMS curtailment margin below the import limit", min: 0, max: 10, default: 1,
 		source: "Parameter, assumed control deadband so meter noise does not breach the DR limit"}
+	"ems.curtailmentLadderEnabled": {unit: "bool", kind: "design", label: "EMS curtailment ladder after the battery", min: 0, max: 1, default: 0, bool: true,
+		source: "Design choice: when the battery cannot carry the rest of a DR event above its backup reserve, raise the chilled-water supply temperature, then cap flexible servers; firm IT load is never capped"}
+	"ladder.coolingShedPercent": {unit: "%", kind: "design", label: "Cooling load shed by a warmer chilled-water setpoint", min: 0, max: 50, default: 25,
+		source: "Parameter, assumed: share of mechanical load shed by raising the chilled-water supply temperature within the limit agreed with the tenant"}
+	"ladder.coolingRampS": {unit: "s", kind: "design", label: "Time for the cooling shed to take full effect", min: 1, max: 600, default: 60,
+		source: "Parameter, assumed: chilled-water loop thermal inertia"}
+	"ladder.serverCapRampS": {unit: "s", kind: "design", label: "Time for server power caps to take full effect", min: 1, max: 120, default: 10,
+		source: "Parameter, assumed: tenant scheduler applies power caps across the fleet"}
 	"dispatch.ackTimeoutMs": {unit: "ms", kind: "design", label: "Dispatch ack timeout", min: 100, max: 60000, default: 2000,
 		source: "Parameter, assumed"}
 	"dispatch.maxRetries": {unit: "count", kind: "design", label: "Dispatch retries", min: 0, max: 20, default: 3,

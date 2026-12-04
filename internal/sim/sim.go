@@ -109,6 +109,7 @@ const (
 	FServiceOutage     = "service-outage"
 	FCoolingLoss       = "cooling-loss"
 	FBMSTripSuppressed = "bms-trip-suppressed"
+	FPowerCapIgnored   = "power-cap-ignored"
 )
 
 // FaultKinds lists every kind with its path type.
@@ -119,6 +120,7 @@ var FaultKinds = map[string]string{
 	FVoltageDip: "electrical", FVoltageStep: "electrical",
 	FServiceOutage: "software",
 	FCoolingLoss:   "thermal", FBMSTripSuppressed: "thermal",
+	FPowerCapIgnored: "software",
 }
 
 // FireProtectionDefeating reports fault kinds that induce thermal runaway or
@@ -191,6 +193,14 @@ var Channels = map[string]string{
 	"firm_import_ref_mw":    "MW",
 	"cell_temp_c":           "°C",
 	"bess_isolated":         "bool",
+	// The curtailment ladder. firm_it_load_mw is the IT load the tenant
+	// contracted as firm; dr_import_over_limit_mw is grid import above the DR
+	// limit while an event is active and 0 otherwise, so one assertion can
+	// check a whole event of any length.
+	"firm_it_load_mw":         "MW",
+	"cooling_shed_mw":         "MW",
+	"server_cap_mw":           "MW",
+	"dr_import_over_limit_mw": "MW",
 }
 
 // Bus subjects, relative to a run's prefix, in the order drain reads them.
@@ -358,6 +368,14 @@ type runner struct {
 	preDipImport units.PowerMW
 	mechNoise    float64
 	capacity     units.EnergyMWh
+
+	// curtailment ladder: the shed the EMS asks for (ratcheted up during an
+	// event) and the shed in effect, which ramps toward it
+	coolTarget units.PowerMW
+	capTarget  units.PowerMW
+	coolShed   units.PowerMW
+	capShed    units.PowerMW
+	firmITMW   units.PowerMW
 
 	// EMS
 	emsMode       string
@@ -632,6 +650,7 @@ func (r *runner) run(ctx context.Context) (*model.Trace, error) {
 		steps++
 		dt := r.stepSize(t)
 		itMW, loadMW := r.stepLoad(t)
+		itMW, loadMW = r.stepLadder(t, dt, itMW, loadMW)
 		if err := r.stepControl(ctx, t, loadMW); err != nil {
 			return nil, err
 		}
@@ -681,6 +700,69 @@ func (r *runner) stepLoad(t int64) (itMW, loadMW units.PowerMW) {
 	}
 	mechMW := r.p.MechLoadMW + units.PowerMW(r.mechNoise)
 	return itMW, itMW + mechMW
+}
+
+// stepLadder applies the curtailment ladder for one step and returns the IT
+// load still served and the building load after shedding. During a DR event
+// the EMS first asks the battery to carry the building. When the battery's
+// energy above the backup reserve cannot cover the rest of the event at the
+// power it needs, the EMS sheds the shortfall: first cooling load, by
+// raising the chilled-water supply temperature within the tenant's agreed
+// limit, then flexible IT load, by server power caps. Firm IT load is never
+// capped. The requested shed only rises during an event, so the ladder does
+// not chatter, and is released when the event ends.
+func (r *runner) stepLadder(t, dt int64, itMW, loadMW units.PowerMW) (units.PowerMW, units.PowerMW) {
+	mechMW := loadMW - itMW
+	flexMW := itMW * units.PowerMW(r.p.FlexLoadPercent/100)
+	coolMax := mechMW * units.PowerMW(r.p.CoolingShedPercent/100)
+	r.firmITMW = itMW - flexMW
+	if r.p.LadderEnabled && r.emsMode == emsCurtail && t < r.emsValid {
+		short := loadMW - r.emsTarget + r.p.ImportMarginMW - r.sustainableBatteryMW(t)
+		cool := units.PowerMW(math.Max(0, math.Min(float64(short), float64(coolMax))))
+		capMW := units.PowerMW(math.Max(0, math.Min(float64(short-cool), float64(flexMW))))
+		r.coolTarget = max(r.coolTarget, cool)
+		r.capTarget = max(r.capTarget, capMW)
+	} else {
+		r.coolTarget, r.capTarget = 0, 0
+	}
+	capWanted := r.capTarget
+	if _, ignored := r.faultActive(FPowerCapIgnored, t); ignored {
+		capWanted = 0 // the tenant's scheduler does not apply the caps
+	}
+	r.coolShed = rampToward(r.coolShed, r.coolTarget, coolMax, r.p.CoolingRampS, dt)
+	r.capShed = rampToward(r.capShed, capWanted, flexMW, r.p.ServerCapRampS, dt)
+	served := itMW - r.capShed
+	return served, loadMW - r.coolShed - r.capShed
+}
+
+// ladderReservePadPercent keeps the ladder's plan this far above the backup
+// reserve floor, so the battery does not reach the floor just before the
+// event ends (assumed).
+const ladderReservePadPercent = 1
+
+// sustainableBatteryMW is the discharge the battery can hold until the event
+// ends without falling below its backup reserve, as the EMS sees it from SoC
+// telemetry, capped at the battery's rated power.
+func (r *runner) sustainableBatteryMW(t int64) units.PowerMW {
+	remainingH := float64(r.emsValid-t) / msPerHour
+	if remainingH <= 0 {
+		return r.p.BESSPowerMW
+	}
+	above := float64(r.telSoC-r.p.SoCFloorPercent-ladderReservePadPercent) / 100
+	mw := math.Max(0, above*float64(r.capacity)/remainingH)
+	return units.PowerMW(math.Min(mw, float64(r.p.BESSPowerMW)))
+}
+
+// rampToward moves cur toward target at full scale over rampS seconds.
+func rampToward(cur, target, full units.PowerMW, rampS float64, dt int64) units.PowerMW {
+	if rampS <= 0 || full <= 0 {
+		return target
+	}
+	step := full * units.PowerMW(float64(dt)/1000/rampS)
+	if cur < target {
+		return min(cur+step, target)
+	}
+	return max(cur-step, target)
 }
 
 // stepControl runs the dispatch and telemetry paths for one step. The
@@ -859,6 +941,10 @@ func (r *runner) record(t, dt int64, sp units.PowerMW, b balance) {
 	if r.isolated {
 		iso = 1
 	}
+	over := 0.0
+	if dr == 1 {
+		over = float64(b.gridImport - r.p.DRImportLimitMW)
+	}
 	rec := &r.rec
 	fine := dt == fineStepMs
 	changed := dr != rec.lastDR || iso != rec.lastIso || math.Abs(float64(sp-rec.lastSP)) > recordSetpointDeltaMW
@@ -881,6 +967,10 @@ func (r *runner) record(t, dt int64, sp units.PowerMW, b balance) {
 		"firm_import_ref_mw":    round3(float64(b.firmRef)),
 		"cell_temp_c":           round3(float64(r.cellTempC)),
 		"bess_isolated":         iso,
+		"firm_it_load_mw":         round3(float64(r.firmITMW)),
+		"cooling_shed_mw":         round3(float64(r.coolShed)),
+		"server_cap_mw":           round3(float64(r.capShed)),
+		"dr_import_over_limit_mw": round3(over),
 	})
 	rec.lastAt, rec.lastDR, rec.lastIso, rec.lastSP = t, dr, iso, sp
 }

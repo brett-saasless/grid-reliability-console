@@ -10,6 +10,7 @@ import (
 // Design-of-record parameter keys, as defined in specs/params.cue.
 const (
 	PITLoadMW          = "building.itLoadMW"
+	PFlexLoadPercent   = "building.flexLoadPercent"
 	PMechLoadMW        = "building.mechLoadMW"
 	PBESSPowerMW       = "bess.ratedPowerMW"
 	PBESSDurationH     = "bess.durationH"
@@ -25,6 +26,10 @@ const (
 	PRejectExpired     = "ems.rejectExpiredSetpoint"
 	PDedupe            = "ems.dedupeSetpoints"
 	PImportMarginMW    = "ems.importMarginMW"
+	PLadderEnabled     = "ems.curtailmentLadderEnabled"
+	PCoolingShed       = "ladder.coolingShedPercent"
+	PCoolingRampS      = "ladder.coolingRampS"
+	PServerCapRampS    = "ladder.serverCapRampS"
 	PAckTimeoutMs      = "dispatch.ackTimeoutMs"
 	PMaxRetries        = "dispatch.maxRetries"
 	PPollIntervalMs    = "telemetry.modbusPollIntervalMs"
@@ -48,6 +53,14 @@ const (
 type TwinParams struct {
 	ITLoadMW   units.PowerMW
 	MechLoadMW units.PowerMW
+
+	// The curtailment ladder: what the EMS sheds once the battery cannot
+	// carry the rest of a DR event above its backup reserve.
+	FlexLoadPercent    float64 // share of IT load contracted as flexible
+	LadderEnabled      bool
+	CoolingShedPercent float64 // share of mechanical load a warmer chilled-water setpoint sheds
+	CoolingRampS       float64
+	ServerCapRampS     float64
 
 	BESSPowerMW       units.PowerMW
 	BESSDurationH     float64
@@ -93,6 +106,12 @@ func decodeTwinParams(p map[string]float64) (TwinParams, error) {
 	tp := TwinParams{
 		ITLoadMW:   units.PowerMW(d.float(PITLoadMW)),
 		MechLoadMW: units.PowerMW(d.float(PMechLoadMW)),
+
+		FlexLoadPercent:    d.float(PFlexLoadPercent),
+		LadderEnabled:      d.flag(PLadderEnabled),
+		CoolingShedPercent: d.float(PCoolingShed),
+		CoolingRampS:       d.float(PCoolingRampS),
+		ServerCapRampS:     d.float(PServerCapRampS),
 
 		BESSPowerMW:       units.PowerMW(d.float(PBESSPowerMW)),
 		BESSDurationH:     d.float(PBESSDurationH),

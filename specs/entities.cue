@@ -17,6 +17,7 @@ package specs
 	bessDurationH: number & >=0 & <=8
 	status:        "pre-operational" | "commissioning" | "lab"
 	workloadProfile?: "traditional" | "ai-variable" | "mixed"
+	flexLoadPercent?: number & >=0 & <=100
 	...
 }
 #Service: {id: #ID, name: #Text, owned: bool, cluster: #Text, zone: "IT" | "OT", ...}
@@ -63,14 +64,14 @@ package specs
 #Fault: {
 	id:           #ID
 	name:         #Text
-	kind:         "setpoint-lost" | "setpoint-late" | "duplicate-dispatch" | "soc-stale" | "soc-frozen" | "soc-bias" | "modbus-delay" | "nats-ack-drop" | "pcs-readback-frozen" | "voltage-dip" | "voltage-step" | "service-outage" | "cooling-loss" | "bms-trip-suppressed"
+	kind:         "setpoint-lost" | "setpoint-late" | "duplicate-dispatch" | "soc-stale" | "soc-frozen" | "soc-bias" | "modbus-delay" | "nats-ack-drop" | "pcs-readback-frozen" | "voltage-dip" | "voltage-step" | "service-outage" | "cooling-loss" | "bms-trip-suppressed" | "power-cap-ignored"
 	pathType:     "control" | "feedback" | "electrical" | "software" | "thermal"
 	injector:     "twin" | "software-chaos"
 	targetNodeId: #ID
 	params:       #FaultParams
 	...
 }
-#Signal: "voltage_pu" | "grid_import_mw" | "building_load_mw" | "it_load_served_mw" | "bess_power_mw" | "pcs_setpoint_mw" | "pcs_readback_mw" | "soc_percent" | "soc_telemetry_percent" | "soc_telemetry_age_ms" | "soc_floor_percent" | "dr_active" | "firm_import_ref_mw" | "cell_temp_c" | "bess_isolated"
+#Signal: "voltage_pu" | "grid_import_mw" | "building_load_mw" | "it_load_served_mw" | "bess_power_mw" | "pcs_setpoint_mw" | "pcs_readback_mw" | "soc_percent" | "soc_telemetry_percent" | "soc_telemetry_age_ms" | "soc_floor_percent" | "dr_active" | "firm_import_ref_mw" | "cell_temp_c" | "bess_isolated" | "firm_it_load_mw" | "cooling_shed_mw" | "server_cap_mw" | "dr_import_over_limit_mw"
 #Condition: {
 	signal:     #Signal
 	op:         "<=" | ">=" | "<" | ">"

@@ -9,6 +9,7 @@ import (
 
 	"gridrc/internal/model"
 	"gridrc/internal/refusal"
+	"gridrc/internal/sim"
 	"gridrc/internal/workspace"
 )
 
@@ -386,5 +387,30 @@ func TestLastManagerCannotBeDemoted(t *testing.T) {
 	wantRule(t, err, refusal.LastManager)
 	if p := w.Persona(actor.ID); !workspace.CanEdit(p.Role, model.AreaWorkspace) {
 		t.Fatalf("refused demotion still applied: %+v", p)
+	}
+}
+
+// An export from before a parameter existed still imports and runs: the
+// missing parameter takes its spec default instead of breaking every run.
+func TestOldExportGetsNewParamDefaults(t *testing.T) {
+	e := newEnv(t, workspace.Config{Local: true})
+	w := e.ws(t)
+	ctx := context.Background()
+	sre := w.Persona(pSRE)
+	bun := w.Export()
+	for _, v := range bun.State.Versions {
+		delete(v.Params, sim.PLadderEnabled)
+		delete(v.Params, sim.PFlexLoadPercent)
+	}
+	if _, err := w.Import(ctx, sre, bun); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := w.Snapshot()
+	head := st.Versions[len(st.Versions)-1]
+	if v, ok := head.Params[sim.PFlexLoadPercent]; !ok || v != 30 {
+		t.Fatalf("flexible share after import: %v %v, want the default 30", v, ok)
+	}
+	if _, err := w.RunExperiment(ctx, sre, "EXP-11", false); err != nil {
+		t.Fatalf("run after importing an old export: %v", err)
 	}
 }

@@ -21,7 +21,7 @@ control structure → unsafe control action → loss scenario → human-confirme
 Start a workspace, then follow the path for your role. Switch personas from the top bar at any time.
 
 - **Product manager.** Switch to **Pia (Product)**: she lands on **Plant & commissioning**, the product view of the plant. Each building shows readiness against its energize date (ready, on track, at risk, blocked, date passed), the reasons, which commissioning tests are owed and by whom (supplier, contractor or internal team), and what to energize next. The brief (`docs/product/01-pm-brief.md`) holds the requirements and decisions behind it.
-- **SRE / reliability engineer.** Stay as **Sasha (SRE)**. Open **UCAs → UCA-3**, follow it to its loss scenarios and confirmed tiers, run **EXP-2** and read the temporal assertion results, then change a parameter and press **Re-analyse** to see which evidence goes stale. **Deploy safety** shows rollouts gated on error budgets.
+- **SRE / reliability engineer.** Stay as **Sasha (SRE)**. Open **UCAs → UCA-3**, follow it to its loss scenarios and confirmed tiers, run **EXP-2** and read the temporal assertion results, then change a parameter and press **Re-analyse** to see which evidence goes stale. **Deploy safety** shows rollouts gated on error budgets. Then open **EXP-10** to see the curtailment ladder hold a 90-minute demand-response event that the battery alone cannot.
 - **Controls / electrical engineer.** Switch to **Cleo (Controls/EE)**: only this role can confirm a tier that touches BESS, PCS or PLC equipment, and thermal-runaway scenarios stay simulation-only whoever asks.
 - **Hiring manager.** Read this README's [Design choices](#design-choices-and-tradeoffs) and [How this was built](#how-this-was-built), then ask **AskMe** "who built this, and how?"
 
@@ -163,6 +163,7 @@ One Go binary (`cmd/server`) holds the API, the simulator, the assertion evaluat
 - **CUE for specs.** One language gives the schemas, the validation of every edit with line-numbered errors, and the OpenSLO and Prometheus export. User-edited CUE is compiled in a sandbox with a deadline, because CUE evaluation can be made arbitrarily expensive.
 - **Server-sent events, not WebSockets.** Every update flows server to client, so SSE is the simpler fit.
 - **Humans confirm tiers.** The rules only propose a test tier. A named person confirms it with a written reason, and safety-relevant tiers need a controls or electrical engineer. Before confirming, the UI previews which scorecard numbers the decision will move.
+- **Firm and flexible power, with a curtailment ladder.** Each building's IT load is split into firm and flexible (Larch Hollow DH1: 35 MW firm, 15 MW flexible). In a demand-response event the battery cuts grid draw to the limit (0 MW) within a minute. When it cannot carry the rest of the event above its 50 % backup reserve, the EMS sheds load in a fixed order: first cooling, by raising the chilled-water supply temperature within the tenant's agreed limit, then flexible servers, by power caps. Firm IT load is never capped (AS-10). EXP-10 shows the battery alone lasts about 76 minutes at 70 MW and the ladder about 106; EXP-11 shows the ladder fails if the tenant's scheduler ignores the caps. The battery is the backup power source; there is no diesel generator. The ladder starts switched off in the seed design (`ems.curtailmentLadderEnabled`), so a visitor can run EXP-10 and promote it.
 - **Refusals name their rule.** A refused action returns the code of the rule that refused it (for example `hard.thermal-runaway`) and the fix. The codes are typed constants in `internal/refusal`, each with a kind that sets the HTTP status, and they are kept stable because the UI, tests and exports depend on them.
 
 ## Edge cases, decided
@@ -1196,6 +1197,7 @@ The Product role is the data center product manager: it owns the plant from cust
 | H-3 | critical | Facility load not returned to the grid within the restore bound after a disturbance | L-2, L-1 |
 | H-4 | marginal | BESS discharges outside a dispatch window or beyond the dispatched amount | L-2, L-3 |
 | H-5 | catastrophic | Cell temperature exceeds the BMS trip point without isolation | L-3, L-4 |
+| H-6 | critical | Firm IT load is capped or shed during a DR event | L-1 |
 
 ## Control-structure nodes
 
@@ -1214,6 +1216,8 @@ The Product role is the data center product manager: it owns the plant from cust
 | N-BMS | BMS | controller | 4 | OT |
 | N-BESS | BESS (LFP strings) | process | 5 | OT |
 | N-POI | Building bus / point of interconnection | process | 5 | OT |
+| N-TENANT | Tenant workload scheduler (server power caps) | controller | 4 | external |
+| N-CHW | Chilled-water plant controller | controller | 4 | OT |
 
 ## Control actions
 
@@ -1226,6 +1230,8 @@ The Product role is the data center product manager: it owns the plant from cust
 | CA-5 | String isolation | N-BMS | N-BESS |
 | CA-6 | Rollout | N-CICD | N-SVC |
 | CA-7 | Forward DR event | N-EDGE | N-DISP |
+| CA-8 | Server power cap (flexible load) | N-EMS | N-TENANT |
+| CA-9 | Chilled-water supply temperature setpoint | N-EMS | N-CHW |
 
 ## Feedback paths
 
@@ -1237,6 +1243,7 @@ The Product role is the data center product manager: it owns the plant from cust
 | FB-4 | PCS power readback | N-PCS | N-EMS |
 | FB-5 | POI meter import | N-POI | N-EMS |
 | FB-6 | Error budget and health | N-SVC | N-CICD |
+| FB-7 | Applied server power caps | N-TENANT | N-EMS |
 
 ## Unsafe control actions (UCAs)
 
@@ -1252,6 +1259,8 @@ The Product role is the data center product manager: it owns the plant from cust
 | UCA-8 | CA-4 | duration | PCS stops support before voltage recovers (trip on a long dip) | dip longer than ride-through capability | H-3 |
 | UCA-9 | CA-5 | not-provided | BMS does not isolate a string when cell temperature exceeds the trip point | cooling degraded during discharge | H-5 |
 | UCA-10 | CA-6 | provided | pipeline rolls out an owned service during an active DR event | DR event starting | H-1 |
+| UCA-11 | CA-8 | not-provided | EMS does not cap flexible servers when the battery cannot carry the rest of the DR event above its reserve | DR event longer than the battery alone can cover | H-1, H-2 |
+| UCA-12 | CA-8 | provided | EMS caps servers below the firm IT load | curtailment ladder at its last step | H-6 |
 
 ## Loss scenarios
 
@@ -1272,6 +1281,9 @@ The Product role is the data center product manager: it owns the plant from cust
 | LS-13 | UCA-9 | Cooling loss during a long discharge with the BMS trip suppressed | simulation-only (confirmed by Cleo, Controls/EE) |
 | LS-14 | UCA-10 | api-gateway rollout restarts pods as the DR signal arrives | software-chaos (confirmed by Sasha, SRE) |
 | LS-15 | UCA-9 | Cooling loss during a long discharge; BMS isolates as designed | simulation-only (confirmed by Cleo, Controls/EE) |
+| LS-16 | UCA-11 | A 90-minute DR event drains the battery alone to its backup reserve after about 76 minutes, and grid import returns | none |
+| LS-17 | UCA-11 | The tenant's scheduler ignores server power caps; the cooling step alone cannot close the gap | none |
+| LS-18 | UCA-12 | The ladder caps total IT load instead of only the flexible share | none |
 
 ## Fault library
 
@@ -1294,6 +1306,7 @@ The Product role is the data center product manager: it owns the plant from cust
 | F-15 | api-gateway rollout pod restarts | service-outage | software-chaos | N-GW |
 | F-16 | Lost end-of-window setpoint | setpoint-lost | software-chaos | N-DISP |
 | F-17 | 0.5 pu dip, 800 ms | voltage-dip | twin | N-POI |
+| F-18 | Tenant ignores server power caps | power-cap-ignored | twin | N-TENANT |
 
 ## Temporal assertions
 
@@ -1307,6 +1320,8 @@ The Product role is the data center product manager: it owns the plant from cust
 | AS-6 | Thermal: string isolated within 1 s of reaching the BMS trip temperature | H-5 |
 | AS-7 | −10 % voltage step: facility stays on the grid (≥ 95 % import) within 2 s, held 10 s | H-3 |
 | AS-8 | +10 % voltage step: facility stays on the grid (≥ 95 % import) within 2 s, held 10 s | H-3 |
+| AS-9 | DR: grid import at or under the limit for the whole event, within 60 s of the signal (events up to 4 h) | H-1 |
+| AS-10 | DR: firm IT load stays served for the whole event (events up to 4 h) | H-6 |
 
 ## Experiments
 
@@ -1321,6 +1336,8 @@ The Product role is the data center product manager: it owns the plant from cust
 | EXP-7 | Frozen SoC telemetry, DR duration swept 2–4 h | UCA-5 | LS-8 | F-7 | AS-2 |
 | EXP-8 | Cooling loss with a working BMS trip | UCA-9 | LS-15 | F-13 | AS-6 |
 | EXP-9 | api-gateway rollout during DR start | UCA-10 | LS-14 | F-15 | AS-1 |
+| EXP-10 | 90-minute DR event: battery, then cooling, then server caps | UCA-11, UCA-12 | LS-16, LS-18 |  | AS-9, AS-10, AS-1, AS-2 |
+| EXP-11 | Tenant ignores server power caps during a 90-minute DR event | UCA-11 | LS-17 | F-18 | AS-9, AS-10 |
 
 ## GameDays
 

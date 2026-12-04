@@ -49,6 +49,7 @@ export interface Building {
   energizeAtMs?: number;
   customer?: string;
   workloadProfile?: string;
+  flexLoadPercent?: number;
 }
 export interface Service {
   id: string;

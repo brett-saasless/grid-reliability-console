@@ -196,6 +196,7 @@ func (m *Manager) openLocked(ctx context.Context, id string) (*Workspace, error)
 		return nil, errors.Join(fmt.Errorf("load workspace %s: %w", id, err), st.close())
 	}
 	model.NormalizePersonaNames(s) // older files may hold typed persona names; the fix is saved on the next write
+	fillParamDefaults(m.deps.Specs, s)
 	w := &Workspace{ID: id, deps: m.deps, path: m.path(id), st: st, state: s, traces: traces, rep: &repCache{m: map[string]*model.Trace{}}}
 	// Opening recomputes too, so it counts against the global cap. It waits
 	// rather than refuses, since a refused open is a refused page load.
