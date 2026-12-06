@@ -1,13 +1,13 @@
 import type { Trace } from "../types";
 
-// DR window edges taken from the trace itself, so swept runs mark their own window.
+// request window edges taken from the trace itself, so swept runs mark their own window.
 export function drMarkers(t: Trace | null): { atMs: number; label: string }[] {
   const dr = t?.channels["dr_active"];
   if (!t || !dr) return [];
   const out: { atMs: number; label: string }[] = [];
   for (let i = 1; i < dr.length; i++) {
-    if (dr[i] >= 1 && dr[i - 1] < 1) out.push({ atMs: t.tMs[i], label: "DR start" });
-    if (dr[i] < 1 && dr[i - 1] >= 1) out.push({ atMs: t.tMs[i], label: "DR end" });
+    if (dr[i] >= 1 && dr[i - 1] < 1) out.push({ atMs: t.tMs[i], label: "Request start" });
+    if (dr[i] < 1 && dr[i - 1] >= 1) out.push({ atMs: t.tMs[i], label: "Request end" });
   }
   return out;
 }

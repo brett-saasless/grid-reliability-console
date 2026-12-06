@@ -16,7 +16,7 @@ package specs
 	bessPowerMW:   number & >=0 & <=500
 	bessDurationH: number & >=0 & <=8
 	status:        "pre-operational" | "commissioning" | "lab"
-	workloadProfile?: "traditional" | "ai-variable" | "mixed"
+	workloadProfile?: "traditional" | "ai-variable" | "mixed" | "inference"
 	flexLoadPercent?: number & >=0 & <=100
 	...
 }
@@ -105,7 +105,7 @@ package specs
 	scenario: {
 		drStartS:    number & >=0 & <=3600
 		drDurationS: number & >=0 & <=14400
-		horizonS:    number & >=1 & <=18000
+		horizonS:    number & >=1 & <=20000
 		...
 	}
 	stage: "hypothesis" | "ran" | "blast-radius" | "promoted"

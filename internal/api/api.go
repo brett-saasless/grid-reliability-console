@@ -90,6 +90,10 @@ type Config struct {
 	TrustProxy bool
 	// Ephemeral reports that workspaces are lost when the server restarts.
 	Ephemeral bool
+	// AskMeOrigins are the exact browser origins (scheme://host[:port]) that
+	// may call GET /api/meta and POST /api/askme from another site. Empty
+	// means no cross-origin caller.
+	AskMeOrigins []string
 }
 
 // Server holds the handlers' dependencies.
@@ -203,8 +207,10 @@ func (s *Server) Handler(spa http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
-	mux.HandleFunc("GET /api/meta", s.meta)
+	mux.HandleFunc("GET /api/meta", s.cors(s.meta))
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
+	mux.HandleFunc("POST /api/askme", s.cors(s.askMePlantDesk))
+	mux.HandleFunc("OPTIONS /api/askme", s.cors(s.preflight))
 
 	// ws registers a workspace route; in hosted mode its writes count
 	// against the per-workspace edit limit.

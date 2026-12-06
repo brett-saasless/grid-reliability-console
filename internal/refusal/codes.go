@@ -164,7 +164,7 @@ const (
 	// AssertionSelfTest fires when an assertion does not pass its known-good
 	// trace and fail its known-bad one.
 	AssertionSelfTest Code = "assertion.self-test"
-	// ExperimentHorizon fires when an experiment ends before its DR event does.
+	// ExperimentHorizon fires when an experiment ends before its flexibility request does.
 	ExperimentHorizon Code = "experiment.horizon"
 	// ExperimentNoAssertions fires when running an experiment with no assertions.
 	ExperimentNoAssertions Code = "experiment.no-assertions"
@@ -263,7 +263,7 @@ const (
 const (
 	// RolloutStatus fires on an edit that moves a rollout out of planned.
 	RolloutStatus Code = "rollout.status"
-	// DeployDREvent holds a rollout while a DR event is active.
+	// DeployDREvent holds a rollout while a flexibility request is active.
 	DeployDREvent Code = "deploy.dr-event"
 	// DeploySOCFloor holds a rollout while state of charge is below the floor.
 	DeploySOCFloor Code = "deploy.soc-floor"

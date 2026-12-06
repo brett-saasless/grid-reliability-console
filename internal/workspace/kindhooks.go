@@ -94,7 +94,7 @@ func checkSelfTest(e *model.Assertion, params map[string]float64) error {
 }
 
 // checkExperiment validates an experiment's sweep, its parameter patches and
-// that its horizon covers the DR event.
+// that its horizon covers the flexibility request.
 func (w *Workspace) checkExperiment(e *model.Experiment) error {
 	if err := sim.ValidateSweep(e.Sweep); err != nil {
 		if r, ok := refusal.As(err); ok {
@@ -111,7 +111,7 @@ func (w *Workspace) checkExperiment(e *model.Experiment) error {
 		}
 	}
 	if e.Scenario.HorizonS < e.Scenario.DRStartS+e.Scenario.DRDurationS {
-		return refusal.New(refusal.ExperimentHorizon, e.ID+" ends before its DR event does", "set horizonS to at least drStartS + drDurationS").With(e.ID, "scenario")
+		return refusal.New(refusal.ExperimentHorizon, e.ID+" ends before its flexibility request does", "set horizonS to at least drStartS + drDurationS").With(e.ID, "scenario")
 	}
 	return nil
 }

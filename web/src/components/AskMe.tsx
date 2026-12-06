@@ -98,7 +98,6 @@ export function AskMe({ ws, page = "" }: { ws: string; page?: string }) {
       const ours = at === button.current || (at !== null && panel.current?.contains(at));
       if (e.key === "Escape" && ours) {
         setOpen(false);
-        button.current?.focus();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -119,10 +118,15 @@ export function AskMe({ ws, page = "" }: { ws: string; page?: string }) {
     log.current?.scrollTo({ top: log.current.scrollHeight });
   }, [turns]);
 
-  const close = () => {
-    setOpen(false);
-    button.current?.focus();
-  };
+  // The pill is hidden while the panel is open, so focus goes back to it
+  // only after it has re-rendered visible.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) button.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+
+  const close = () => setOpen(false);
 
   const send = async (q: string) => {
     const question = q.trim();
@@ -179,6 +183,7 @@ export function AskMe({ ws, page = "" }: { ws: string; page?: string }) {
         className={opened ? "askme-btn" : "askme-btn askme-pulse"}
         aria-expanded={open}
         aria-controls="askme-panel"
+        hidden={open}
         onClick={() => {
           setOpened(true);
           if (open) close();
@@ -201,9 +206,9 @@ export function AskMe({ ws, page = "" }: { ws: string; page?: string }) {
           </div>
           <p className="small muted">
             Answers about this app and its code, from Claude, using the project's public docs and code map. It
-            can't see or change your workspace (it is told only your persona and the page you're on), and it can be
-            wrong. Other topics: use your own AI assistant.
-            Don't type personal or confidential information.
+            can't see or change your workspace (it is told only your persona and the page you're on), and it
+            can be wrong. Other topics: use your own AI assistant. Don't type personal or confidential
+            information.
           </p>
           <div className="askme-log" ref={log}>
             {turns.length === 0 && (

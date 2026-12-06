@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gridrc/fixtures"
+	"gridrc/internal/askme"
 	"gridrc/internal/bus"
 	"gridrc/internal/clock"
 	"gridrc/internal/jobs"
@@ -23,6 +24,12 @@ import (
 )
 
 func setup(t *testing.T, local bool) (*httptest.Server, string) {
+	t.Helper()
+	return setupWith(t, local, nil)
+}
+
+// setupWith is setup with an AskMe service (nil leaves AskMe off).
+func setupWith(t *testing.T, local bool, ask *askme.Service) (*httptest.Server, string) {
 	t.Helper()
 	sp, err := specs.Load()
 	if err != nil {
@@ -51,7 +58,7 @@ func setup(t *testing.T, local bool) (*httptest.Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(Config{Local: local, EditsPerMinute: 3, ImportMaxBytes: 1024}, mgr, sp, nc, log)
+	s := New(Config{Local: local, EditsPerMinute: 3, ImportMaxBytes: 1024, AskMe: ask, AskMeOrigins: []string{"https://plantdesk.example"}}, mgr, sp, nc, log)
 	srv := httptest.NewServer(s.Handler(http.NotFoundHandler()))
 	t.Cleanup(srv.Close)
 	res, err := http.Post(srv.URL+"/api/workspaces", "application/json", nil)

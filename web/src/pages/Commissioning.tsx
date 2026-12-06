@@ -16,17 +16,19 @@ import { roleName, roleNames } from "../roles";
 import { headVersion, isUnrunGameDay, missingSignoffs } from "../selectors";
 import { useWorkspace } from "../store";
 import type { Building, Requirement } from "../types";
+import { fmtDate } from "../components/format";
+import { LADDER_PHRASE } from "../copy";
 
 // The plant-product view: is each building ready to energize, what stops it,
 // and which supplier, contractor or team owes the missing evidence. It reads
 // the same workspace as the reliability views and measures dates against the
 // scenario's own date, so the fictional plan does not drift as time passes.
 
-const fmtDate = (ms?: number) => (ms ? new Date(ms).toISOString().slice(0, 10) : "—");
 const profileLabel: Record<string, string> = {
   "ai-variable": "AI/ML, variable load",
   traditional: "Traditional, steady load",
   mixed: "Mixed workloads",
+  inference: "Inference, steady load",
 };
 const ownerTone: Record<string, Tone> = { supplier: "info", contractor: "info", internal: "" };
 const verdictTone: Record<Verdict, Tone> = {
@@ -255,7 +257,7 @@ function BuildingCard({
 }
 
 // loadSplit says how much of a building's IT load is firm and how much the
-// tenant contracted as flexible (curtailable in a DR event).
+// tenant contracted as flexible (curtailable in a flexibility request).
 function loadSplit(b: Building): string {
   if (b.flexLoadPercent === undefined) return "firm/flexible split not agreed";
   const flex = (b.itLoadMW * b.flexLoadPercent) / 100;
@@ -406,11 +408,12 @@ export default function Commissioning() {
       )}
 
       <p className="small muted mt-16">
-        Scope: the twin models the BESS, PCS, PLC points, the grid tie and the curtailment ladder (chilled-water
-        setpoint, then server power caps on flexible load). The battery is the backup power source; there is no
-        diesel generator. Switchgear and UPS appear here only through their commissioning tests and owners, not
-        as simulated equipment. "Passed" means a recorded test graded pass; this view shows evidence and coverage and never
-        claims compliance.
+        Scope: the twin models the BESS, PCS, PLC points, the grid tie and the curtailment ladder
+        (opportunistic load capped first, then the cooling-water setpoint, then server power caps on flexible
+        load). {LADDER_PHRASE}. The battery is the
+        backup power source; there is no diesel generator. Switchgear and UPS appear here only through their
+        commissioning tests and owners, not as simulated equipment. "Passed" means a recorded test graded
+        pass; this view shows evidence and coverage and never claims compliance.
       </p>
     </>
   );

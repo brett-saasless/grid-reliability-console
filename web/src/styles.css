@@ -144,6 +144,7 @@ code {
 .layout {
   display: grid;
   grid-template-columns: 208px 1fr;
+  padding-bottom: 72px; /* clears the floating AskMe pill */
   min-height: calc(100vh - 80px);
 }
 .rail {
@@ -857,6 +858,21 @@ td a:not(.mono) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 30; /* below the .askme panel (40) and any modal */
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+}
+.askme-btn[hidden] {
+  display: none;
+}
+@media (max-width: 899px) {
+  .askme-btn {
+    right: 12px;
+    bottom: 12px;
+  }
 }
 .askme-icon {
   fill: var(--trace);

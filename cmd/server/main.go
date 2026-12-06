@@ -154,6 +154,7 @@ func run(cfg config, log *slog.Logger) error {
 		AskMe:          ask,
 		TrustProxy:     cfg.TrustProxy,
 		Ephemeral:      cfg.Ephemeral,
+		AskMeOrigins:   cfg.AskMeOrigins,
 	}, mgr, sp, nc, log)
 
 	mux := http.NewServeMux()

@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"gridrc/internal/askme"
@@ -43,6 +45,9 @@ type config struct {
 	// retention period it cannot keep.
 	Ephemeral bool
 	AskMe     askme.Config
+	// AskMeOrigins are the other sites allowed to call the public AskMe
+	// routes from a browser (exact origins; empty means none).
+	AskMeOrigins []string
 }
 
 // Local reports whether the server runs in local mode.
@@ -85,6 +90,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		e.errs = append(e.errs, err)
 	}
 	c.MetricsAddr = addr
+	origins, err := parseOrigins(getenv("GRIDRC_ASKME_ORIGINS"))
+	if err != nil {
+		e.fail("GRIDRC_ASKME_ORIGINS", getenv("GRIDRC_ASKME_ORIGINS"), err)
+	}
+	c.AskMeOrigins = origins
 	return c, errors.Join(e.errs...)
 }
 
@@ -109,6 +119,7 @@ func (c config) log(log *slog.Logger) {
 		"askme_model", c.AskMe.Model,
 		"askme_token_budget", c.AskMe.TokenBudget,
 		"askme_daily_budget", c.AskMe.DailyBudget,
+		"askme_origins", c.AskMeOrigins,
 	)
 }
 
@@ -157,4 +168,30 @@ func (e *envReader) bool(key string, def bool) bool {
 		return def
 	}
 	return b
+}
+
+// parseOrigins reads a comma-separated list of exact origins. Each must be
+// scheme://host[:port] with scheme http or https: no path, query, fragment,
+// userinfo or wildcard.
+func parseOrigins(v string) ([]string, error) {
+	var out []string
+	for _, o := range strings.Split(v, ",") {
+		o = strings.TrimSpace(o)
+		if o == "" {
+			continue
+		}
+		u, err := url.Parse(o)
+		bad := err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" ||
+			strings.ContainsAny(o, "*?#@") || u.ForceQuery
+		if !bad && strings.HasSuffix(u.Host, ":") {
+			bad = true
+		}
+		if bad {
+			return nil, fmt.Errorf("%q is not an origin; want scheme://host[:port] with http or https and nothing else", o)
+		}
+		// Browsers send the scheme and host lowercased; store the same form.
+		out = append(out, u.Scheme+"://"+strings.ToLower(u.Host))
+	}
+	return out, nil
 }

@@ -54,6 +54,7 @@ import { Method } from "./pages/Static";
 import { roleLabel, roleName } from "./roles";
 import Settings from "./pages/Settings";
 import type { Role } from "./types";
+import { fmtDate } from "./components/format";
 
 export const avatars: Record<Role, string> = {
   sre,
@@ -239,7 +240,7 @@ function ExpiryNotice() {
         Settings to keep your work.
       </div>
     );
-  const deletesOn = new Date(info.expiresAtMs).toISOString().slice(0, 10);
+  const deletesOn = fmtDate(info.expiresAtMs);
   return (
     <div className="notice small">
       {info.pinned
@@ -268,7 +269,9 @@ function usePageLabel(): string {
   const { base } = useWorkspace();
   const { pathname, hash } = useLocation();
   const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
-  const crumbs = crumbsFor(rest, hash, base).map((c) => c.label).join(" › ");
+  const crumbs = crumbsFor(rest, hash, base)
+    .map((c) => c.label)
+    .join(" › ");
   // An anchor is decoded for the crumb, so drop anything the server refuses.
   return Array.from(`${crumbs} (${rest || "/"}${hash})`)
     .filter((ch) => ch >= " " && ch !== "\u007f" && ch !== "<" && ch !== ">")
@@ -323,7 +326,6 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
         >
           {theme === "dark" ? "Light" : "Dark"}
         </button>
-        {meta.askme && <AskMe ws={ws} page={page} />}
         <PersonaPicker />
       </header>
       <ExpiryNotice />
@@ -375,6 +377,7 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
           </Routes>
         </main>
       </div>
+      {meta.askme && <AskMe ws={ws} page={page} />}
     </>
   );
 }

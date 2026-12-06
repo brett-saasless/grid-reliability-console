@@ -222,7 +222,7 @@ func TestSafetyRuleNeedsControlsEE(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, _ := w.Snapshot()
-	if st.Param(sim.PSoCFloor) != 50 || len(st.Pending) != 1 {
+	if st.Param(sim.PSoCFloor) != 20 || len(st.Pending) != 1 {
 		t.Fatal("a safety-rule edit must wait for controls/EE")
 	}
 	_, err := w.ConfirmPending(ctx, infra, st.Pending[0].ID, true, "test rationale")

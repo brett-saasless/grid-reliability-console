@@ -9,37 +9,38 @@ import (
 
 // Design-of-record parameter keys, as defined in specs/params.cue.
 const (
-	PITLoadMW          = "building.itLoadMW"
-	PFlexLoadPercent   = "building.flexLoadPercent"
-	PMechLoadMW        = "building.mechLoadMW"
-	PBESSPowerMW       = "bess.ratedPowerMW"
-	PBESSDurationH     = "bess.durationH"
-	PInitialSoC        = "bess.initialSoCPercent"
-	PRampMWPerS        = "pcs.rampRateMWPerS"
-	PLVRTMaxMs         = "pcs.lvrtMaxDurationMs"
-	PLVRTMinPU         = "pcs.lvrtMinVoltagePU"
-	PRestoreMs         = "pcs.restoreMs"
-	PTripRecoveryMs    = "pcs.tripRecoveryMs"
-	PGridForming       = "pcs.gridFormingEnabled"
-	PFreshnessCheck    = "ems.freshnessCheckEnabled"
-	PPlausibilityCheck = "ems.socPlausibilityCheckEnabled"
-	PRejectExpired     = "ems.rejectExpiredSetpoint"
-	PDedupe            = "ems.dedupeSetpoints"
-	PImportMarginMW    = "ems.importMarginMW"
-	PLadderEnabled     = "ems.curtailmentLadderEnabled"
-	PCoolingShed       = "ladder.coolingShedPercent"
-	PCoolingRampS      = "ladder.coolingRampS"
-	PServerCapRampS    = "ladder.serverCapRampS"
-	PAckTimeoutMs      = "dispatch.ackTimeoutMs"
-	PMaxRetries        = "dispatch.maxRetries"
-	PPollIntervalMs    = "telemetry.modbusPollIntervalMs"
-	PHeatingCPerS      = "thermal.heatingCPerS"
-	PCoolingPerS       = "thermal.coolingPerS"
-	PAmbientC          = "thermal.ambientC"
-	PBMSTripC          = "bms.tripTempC"
-	PSoCFloor          = "safety.socReserveFloorPercent"
-	PFreshnessMs       = "safety.telemetryFreshnessMs"
-	PDRImportLimitMW   = "safety.drImportLimitMW"
+	PITLoadMW            = "building.itLoadMW"
+	PFlexLoadPercent     = "building.flexLoadPercent"
+	POpportunisticLoadMW = "building.opportunisticLoadMW"
+	PMechLoadMW          = "building.mechLoadMW"
+	PBESSPowerMW         = "bess.ratedPowerMW"
+	PBESSDurationH       = "bess.durationH"
+	PInitialSoC          = "bess.initialSoCPercent"
+	PRampMWPerS          = "pcs.rampRateMWPerS"
+	PLVRTMaxMs           = "pcs.lvrtMaxDurationMs"
+	PLVRTMinPU           = "pcs.lvrtMinVoltagePU"
+	PRestoreMs           = "pcs.restoreMs"
+	PTripRecoveryMs      = "pcs.tripRecoveryMs"
+	PGridForming         = "pcs.gridFormingEnabled"
+	PFreshnessCheck      = "ems.freshnessCheckEnabled"
+	PPlausibilityCheck   = "ems.socPlausibilityCheckEnabled"
+	PRejectExpired       = "ems.rejectExpiredSetpoint"
+	PDedupe              = "ems.dedupeSetpoints"
+	PImportMarginMW      = "ems.importMarginMW"
+	PLadderEnabled       = "ems.curtailmentLadderEnabled"
+	PCoolingShed         = "ladder.coolingShedPercent"
+	PCoolingRampS        = "ladder.coolingRampS"
+	PServerCapRampS      = "ladder.serverCapRampS"
+	PAckTimeoutMs        = "dispatch.ackTimeoutMs"
+	PMaxRetries          = "dispatch.maxRetries"
+	PPollIntervalMs      = "telemetry.modbusPollIntervalMs"
+	PHeatingCPerS        = "thermal.heatingCPerS"
+	PCoolingPerS         = "thermal.coolingPerS"
+	PAmbientC            = "thermal.ambientC"
+	PBMSTripC            = "bms.tripTempC"
+	PSoCFloor            = "safety.socReserveFloorPercent"
+	PFreshnessMs         = "safety.telemetryFreshnessMs"
+	PDRImportLimitMW     = "safety.drImportLimitMW"
 
 	// The twin does not read these; seeded assertions and trace validation
 	// refer to them by key.
@@ -53,12 +54,15 @@ const (
 type TwinParams struct {
 	ITLoadMW   units.PowerMW
 	MechLoadMW units.PowerMW
+	// OpportunisticLoadMW is IT load beyond the contracted IT, capped first
+	// in a request. Optional: an absent key reads as 0.
+	OpportunisticLoadMW units.PowerMW
 
 	// The curtailment ladder: what the EMS sheds once the battery cannot
 	// carry the rest of a DR event above its backup reserve.
 	FlexLoadPercent    float64 // share of IT load contracted as flexible
 	LadderEnabled      bool
-	CoolingShedPercent float64 // share of mechanical load a warmer chilled-water setpoint sheds
+	CoolingShedPercent float64 // share of mechanical load a warmer cooling-water setpoint sheds
 	CoolingRampS       float64
 	ServerCapRampS     float64
 
@@ -106,6 +110,8 @@ func decodeTwinParams(p map[string]float64) (TwinParams, error) {
 	tp := TwinParams{
 		ITLoadMW:   units.PowerMW(d.float(PITLoadMW)),
 		MechLoadMW: units.PowerMW(d.float(PMechLoadMW)),
+
+		OpportunisticLoadMW: units.PowerMW(p[POpportunisticLoadMW]),
 
 		FlexLoadPercent:    d.float(PFlexLoadPercent),
 		LadderEnabled:      d.flag(PLadderEnabled),

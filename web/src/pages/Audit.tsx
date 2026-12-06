@@ -49,7 +49,7 @@ export default function Audit() {
         <thead>
           <tr>
             <th className="num">#</th>
-            <th>Time (UTC)</th>
+            <th>Time</th>
             <th>Persona</th>
             <th>Role</th>
             <th>Action</th>

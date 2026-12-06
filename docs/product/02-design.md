@@ -19,7 +19,7 @@
 - `internal/slo` — CUE-authored SLOs, burn-rate math, OpenSLO/Prometheus export (R26, R48).
 - `internal/evidence` — commissioning/ride-through ledger, GameDay plans and results (R24, R28, R64).
 - `internal/incident` — incident timeline, telemetry-to-electrical-data correlation, CAST-style postmortems (R27).
-- `internal/deploysafety` — the deploy-safety policy panel: DR-event, SoC-reserve-floor, error-budget and GameDay-window hold conditions (R29).
+- `internal/deploysafety` — the deploy-safety policy panel: flexibility-request, SoC-reserve-floor, error-budget and GameDay-window hold conditions (R29).
 - `internal/recompute` — the recompute engine. Walks the dependency graph from a changed entity, re-proposes tiers, re-runs assertions against cached traces, and flags every UCA, loss scenario and experiment now stale (R9, R34, R60).
 - `internal/workspace` — isolation, personas, edit-rights, audit, import/export, reset (R53, R62, R63).
 - An embedded NATS server with no network listener, running in lockstep with the simulator's virtual clock (R54), as the bus between the simulated plant and the consuming services.
@@ -73,7 +73,7 @@ React/TypeScript frontend (R51): a route-based shell, graph views for the contro
 
 **Build commissioning and ride-through evidence.** The evidence ledger lists full-load, no-load and plus-or-minus-10%-voltage-step tests, ride-through events and load-model records against a requirement checklist, each with its completeness and a source tooltip. It shows evidence and coverage only, never "compliant." Edge case: a required test with no record shows as a named gap, matching the seed's one deliberate gap.
 
-**Check deploy-safety policy.** The panel shows current hold or slow conditions: an active DR event, state of charge under the reserve floor, an exhausted error budget, or an open GameDay window. A rollout attempted while any condition is active is refused in place with the condition named.
+**Check deploy-safety policy.** The panel shows current hold or slow conditions: an active flexibility request, state of charge under the reserve floor, an exhausted error budget, or an open GameDay window. A rollout attempted while any condition is active is refused in place with the condition named.
 
 **Import, export, and reset.** Workspace settings offer JSON and CSV import/export on the seed's versioned schema, named scenario presets, and a one-click reset to seed. Import runs the same validation and safety rules as the UI; a rejected import lists every row refused and why. Reset asks for confirmation naming a count of what will be replaced, since it is destructive.
 

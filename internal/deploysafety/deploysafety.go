@@ -1,5 +1,5 @@
 // Package deploysafety evaluates the deploy-safety policy:
-// rollouts are held during DR events, below the SoC reserve floor, when the
+// rollouts are held during flexibility requests, below the SoC reserve floor, when the
 // service's error budget is exhausted, or inside a GameDay window, and slowed
 // when the budget is nearly spent.
 package deploysafety
@@ -50,7 +50,7 @@ const SlowBelowPercent = 25.0
 // Evaluate computes the global and per-service conditions.
 func Evaluate(s *model.State, budgets []slo.Status) Status {
 	var st Status
-	dr := Condition{ID: "dr-event", RuleID: refusal.DeployDREvent, Effect: EffectHold, Text: "no DR event active"}
+	dr := Condition{ID: "dr-event", RuleID: refusal.DeployDREvent, Effect: EffectHold, Text: "no flexibility request active"}
 	for _, e := range s.GridEvents {
 		if e.Active {
 			dr.Active, dr.Text = true, fmt.Sprintf("%s %s is active", e.ID, e.Title)

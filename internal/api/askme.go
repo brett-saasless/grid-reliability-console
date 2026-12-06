@@ -24,11 +24,29 @@ const (
 // per-message and per-conversation limits.
 const askMaxBody = 64 << 10
 
-// askMe streams an AskMe answer as newline-delimited JSON:
+// askMe answers on the console's workspace route: the visitor is the
+// workspace's acting persona, and the per-workspace limit applies.
+func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, p *model.Persona) {
+	// Who is asking comes from the route and the workspace, not from the body.
+	visitor := askme.Visitor{App: askme.AppConsole}
+	if p != nil {
+		visitor.PersonaID, visitor.Name, visitor.Role = p.ID, p.Name, p.Role
+	}
+	s.answer(w, r, visitor, wsp.ID)
+}
+
+// askMePlantDesk answers Plant Desk, which has no workspace or persona. It
+// shares the per-address limit and the token budget with the console route.
+func (s *Server) askMePlantDesk(w http.ResponseWriter, r *http.Request) {
+	s.answer(w, r, askme.Visitor{App: askme.AppPlantDesk}, "")
+}
+
+// answer streams an AskMe answer as newline-delimited JSON:
 // {"t":"text","v":"..."} pieces, then one {"t":"done",...} or
 // {"t":"error","v":"..."}. The conversation arrives with each request and is
-// never stored.
-func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Workspace, p *model.Persona) {
+// never stored. v carries everything but the page, which comes from the
+// body; limitKey, when set, is also held to the per-workspace limit.
+func (s *Server) answer(w http.ResponseWriter, r *http.Request, v askme.Visitor, limitKey string) {
 	if s.cfg.AskMe == nil {
 		s.fail(w, r, refusal.New(refusal.AskMeOff, "AskMe is not set up on this server", "the server needs an Anthropic API key"))
 		return
@@ -50,16 +68,12 @@ func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 		s.fail(w, r, refusal.New(refusal.AskMeInput, err.Error(), "send the page as one short line"))
 		return
 	}
-	// Who is asking comes from the workspace, not from the request body.
-	visitor := askme.Visitor{Page: body.Page}
-	if p != nil {
-		visitor.PersonaID, visitor.Name, visitor.Role = p.ID, p.Name, p.Role
-	}
+	v.Page = body.Page
 	if !s.askIPLimiter.allow(s.clientIP(r), time.Now()) {
 		s.fail(w, r, refusal.Newf(refusal.RateLimitAskMe, "try again later", "this address asked AskMe %d questions in the last hour", askPerHourPerIP))
 		return
 	}
-	if !s.askLimiter.allow(wsp.ID, time.Now()) {
+	if limitKey != "" && !s.askLimiter.allow(limitKey, time.Now()) {
 		s.fail(w, r, refusal.Newf(refusal.RateLimitAskMe, "try again later", "this workspace asked AskMe %d questions in the last hour", askPerHour))
 		return
 	}
@@ -80,7 +94,7 @@ func (s *Server) askMe(w http.ResponseWriter, r *http.Request, wsp *workspace.Wo
 			flusher.Flush()
 		}
 	}
-	res, err := s.cfg.AskMe.Ask(r.Context(), body.Messages, visitor, func(text string) {
+	res, err := s.cfg.AskMe.Ask(r.Context(), body.Messages, v, func(text string) {
 		send(map[string]string{"t": "text", "v": text})
 	})
 	if err != nil {

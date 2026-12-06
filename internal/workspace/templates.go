@@ -114,7 +114,7 @@ var templates = map[string]templateFunc{
 		}
 	},
 	"grid-event": func(func(string) string) map[string]any {
-		return map[string]any{"kind": "dr", "title": "DR event", "startMs": 0, "endMs": 0, "active": false}
+		return map[string]any{"kind": "dr", "title": "Flexibility request", "startMs": 0, "endMs": 0, "active": false}
 	},
 	"rollout": func(firstID func(string) string) map[string]any {
 		return map[string]any{"serviceId": firstID("service"), "version": "v0.0.1", "status": "planned"}

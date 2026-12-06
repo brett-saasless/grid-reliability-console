@@ -34,6 +34,16 @@ describe("AskMe button", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close AskMe" }));
     expect(button.classList.contains("askme-pulse")).toBe(false);
   });
+  it("hides the pill while the panel is open and Close returns focus to it", async () => {
+    render(<AskMe ws="w1" />);
+    const button = screen.getByRole("button", { name: "AskMe" });
+    expect(button.hidden).toBe(false);
+    fireEvent.click(button);
+    expect(button.hidden).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close AskMe" }));
+    expect(button.hidden).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
   it("sends the open page with the question, and no workspace data", async () => {
     const fetchMock = vi.fn(
       async () => new Response('{"t":"text","v":"The trace."}\n{"t":"done"}\n', { status: 200 }),

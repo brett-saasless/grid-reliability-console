@@ -1,5 +1,5 @@
 // Package sim is the chaos-twin simulator of a fictional campus building:
-// building load, BESS, PCS, EMS/PLC points, the utility DR signal and the
+// building load, BESS, PCS, EMS/PLC points, the utility flexibility request signal and the
 // owned dispatch path. It runs on a virtual clock with 1 ms resolution, is
 // deterministic for a given seed, and never reads wall time.
 //
@@ -164,7 +164,7 @@ func (f FaultSpec) active(t int64) bool {
 type Scenario struct {
 	HorizonMs     int64
 	DRStartMs     int64
-	DRDurationMs  int64 // 0 means no DR event
+	DRDurationMs  int64 // 0 means no flexibility request
 	SetpointStep  *SetpointStep
 	Faults        []FaultSpec
 	RecordEveryMs int64
@@ -194,13 +194,15 @@ var Channels = map[string]string{
 	"cell_temp_c":           "°C",
 	"bess_isolated":         "bool",
 	// The curtailment ladder. firm_it_load_mw is the IT load the tenant
-	// contracted as firm; dr_import_over_limit_mw is grid import above the DR
-	// limit while an event is active and 0 otherwise, so one assertion can
+	// contracted as firm; dr_import_over_limit_mw is grid import above the
+	// flexibility request limit while an event is active and 0 otherwise, so one assertion can
 	// check a whole event of any length.
 	"firm_it_load_mw":         "MW",
 	"cooling_shed_mw":         "MW",
 	"server_cap_mw":           "MW",
 	"dr_import_over_limit_mw": "MW",
+	// opportunistic_cap_mw is the opportunistic load the EMS has capped.
+	"opportunistic_cap_mw": "MW",
 }
 
 // Bus subjects, relative to a run's prefix, in the order drain reads them.
@@ -214,8 +216,8 @@ var lockstepSubjects = []string{subjSetpoint, subjAck, subjSoC}
 
 // Message kinds on the bus.
 const (
-	kindStart = "start" // begin DR curtailment
-	kindEnd   = "end"   // end DR curtailment
+	kindStart = "start" // begin curtailment
+	kindEnd   = "end"   // end curtailment
 	kindAck   = "ack"
 	kindSoC   = "soc"
 )
@@ -375,6 +377,7 @@ type runner struct {
 	capTarget  units.PowerMW
 	coolShed   units.PowerMW
 	capShed    units.PowerMW
+	oppCap     units.PowerMW
 	firmITMW   units.PowerMW
 
 	// EMS
@@ -694,7 +697,7 @@ func (r *runner) stepSize(t int64) int64 {
 // stepLoad returns the IT load and total building load at t. IT load is
 // flat; mechanical load carries uniform noise redrawn once a second.
 func (r *runner) stepLoad(t int64) (itMW, loadMW units.PowerMW) {
-	itMW = r.p.ITLoadMW
+	itMW = r.p.ITLoadMW + r.p.OpportunisticLoadMW
 	if t%noiseRedrawMs == 0 {
 		r.mechNoise = (r.rng.Float64() - 0.5) * mechNoisePeakToPeakMW
 	}
@@ -703,20 +706,29 @@ func (r *runner) stepLoad(t int64) (itMW, loadMW units.PowerMW) {
 }
 
 // stepLadder applies the curtailment ladder for one step and returns the IT
-// load still served and the building load after shedding. During a DR event
-// the EMS first asks the battery to carry the building. When the battery's
-// energy above the backup reserve cannot cover the rest of the event at the
-// power it needs, the EMS sheds the shortfall: first cooling load, by
-// raising the chilled-water supply temperature within the tenant's agreed
+// load still served and the building load after shedding. During a flexibility
+// request the EMS first caps opportunistic load, at once and in full, before
+// anything else. It then asks the battery to carry the building. When the
+// battery's energy above the backup reserve cannot cover the rest of the event
+// at the power it needs, the EMS sheds the shortfall: next cooling load, by
+// raising the cooling-water supply temperature within the tenant's agreed
 // limit, then flexible IT load, by server power caps. Firm IT load is never
 // capped. The requested shed only rises during an event, so the ladder does
 // not chatter, and is released when the event ends.
 func (r *runner) stepLadder(t, dt int64, itMW, loadMW units.PowerMW) (units.PowerMW, units.PowerMW) {
 	mechMW := loadMW - itMW
-	flexMW := itMW * units.PowerMW(r.p.FlexLoadPercent/100)
+	// Opportunistic load sits above the contracted IT. The flexible share
+	// and the firm share are of the contracted IT.
+	contractedMW := itMW - r.p.OpportunisticLoadMW
+	flexMW := contractedMW * units.PowerMW(r.p.FlexLoadPercent/100)
 	coolMax := mechMW * units.PowerMW(r.p.CoolingShedPercent/100)
-	r.firmITMW = itMW - flexMW
+	r.firmITMW = contractedMW - flexMW
+	r.oppCap = 0
 	if r.p.LadderEnabled && r.emsMode == emsCurtail && t < r.emsValid {
+		// First rung: opportunistic load is capped at once, with no ramp.
+		r.oppCap = r.p.OpportunisticLoadMW
+		loadMW -= r.oppCap
+		itMW -= r.oppCap
 		short := loadMW - r.emsTarget + r.p.ImportMarginMW - r.sustainableBatteryMW(t)
 		cool := units.PowerMW(math.Max(0, math.Min(float64(short), float64(coolMax))))
 		capMW := units.PowerMW(math.Max(0, math.Min(float64(short-cool), float64(flexMW))))
@@ -930,8 +942,8 @@ func (r *runner) stepThermal(t, dt int64, bessOut units.PowerMW) {
 }
 
 // record appends the step to the trace when it falls in a fine window, when
-// DR state, isolation or the setpoint has changed, when the sample interval
-// has elapsed, or when it is the last step before the horizon.
+// request state, isolation or the setpoint has changed, when the sample
+// interval has elapsed, or when it is the last step before the horizon.
 func (r *runner) record(t, dt int64, sp units.PowerMW, b balance) {
 	dr := 0.0
 	if r.drActive(t) {
@@ -952,25 +964,26 @@ func (r *runner) record(t, dt int64, sp units.PowerMW, b balance) {
 		return
 	}
 	rec.tr.Append(t, map[string]float64{
-		"voltage_pu":            float64(b.voltage),
-		"grid_import_mw":        round3(float64(b.gridImport)),
-		"building_load_mw":      round3(float64(b.load)),
-		"it_load_served_mw":     round3(float64(b.itServed)),
-		"bess_power_mw":         round3(float64(b.bessOut)),
-		"pcs_setpoint_mw":       round3(float64(sp)),
-		"pcs_readback_mw":       round3(float64(r.telReadback)),
-		"soc_percent":           round3(float64(r.soc)),
-		"soc_telemetry_percent": round3(float64(r.telSoC)),
-		"soc_telemetry_age_ms":  float64(t - r.telSampleMs),
-		"soc_floor_percent":     float64(r.p.SoCFloorPercent),
-		"dr_active":             dr,
-		"firm_import_ref_mw":    round3(float64(b.firmRef)),
-		"cell_temp_c":           round3(float64(r.cellTempC)),
-		"bess_isolated":         iso,
+		"voltage_pu":              float64(b.voltage),
+		"grid_import_mw":          round3(float64(b.gridImport)),
+		"building_load_mw":        round3(float64(b.load)),
+		"it_load_served_mw":       round3(float64(b.itServed)),
+		"bess_power_mw":           round3(float64(b.bessOut)),
+		"pcs_setpoint_mw":         round3(float64(sp)),
+		"pcs_readback_mw":         round3(float64(r.telReadback)),
+		"soc_percent":             round3(float64(r.soc)),
+		"soc_telemetry_percent":   round3(float64(r.telSoC)),
+		"soc_telemetry_age_ms":    float64(t - r.telSampleMs),
+		"soc_floor_percent":       float64(r.p.SoCFloorPercent),
+		"dr_active":               dr,
+		"firm_import_ref_mw":      round3(float64(b.firmRef)),
+		"cell_temp_c":             round3(float64(r.cellTempC)),
+		"bess_isolated":           iso,
 		"firm_it_load_mw":         round3(float64(r.firmITMW)),
 		"cooling_shed_mw":         round3(float64(r.coolShed)),
 		"server_cap_mw":           round3(float64(r.capShed)),
 		"dr_import_over_limit_mw": round3(over),
+		"opportunistic_cap_mw":    round3(float64(r.oppCap)),
 	})
 	rec.lastAt, rec.lastDR, rec.lastIso, rec.lastSP = t, dr, iso, sp
 }

@@ -10,12 +10,12 @@ export const PERSONAS = {
 } as const;
 
 export const SEED = {
-  ucaCount: 12,
+  ucaCount: 13,
   openIncident: "INC-2",
   budgetAtRiskService: "SVC-2",
   // Building plan, measured against the scenario's own date.
   nextBuilding: "Larch Hollow DH1",
-  nextBuildingDays: 101,
+  nextBuildingDays: 262,
   nextBuildingPassed: 2,
   nextBuildingTests: 7,
   nextBuildingTenant: "Ostara AI",

@@ -13,6 +13,7 @@ import { useAction } from "../hooks/useAction";
 import { useIsHighlighted, useWorkspace } from "../store";
 import { headVersion } from "../selectors";
 import type { ExpResult, Experiment, State, Trace } from "../types";
+import { FULL_REQUEST_LINE } from "../copy";
 
 export function Experiments() {
   const { state, base } = useWorkspace();
@@ -237,7 +238,7 @@ function ResultTable({ r, label }: { r: ExpResult; label: string }) {
         <div>
           <Num v={r.metrics.minSoCPercent} unit="%" src="Worst case across runs, from the twin" />
         </div>
-        <div>Max grid import during DR</div>
+        <div>Max grid import during a flexibility request</div>
         <div>
           <Num
             v={r.metrics.maxGridImportDuringDRMW}
@@ -250,7 +251,7 @@ function ResultTable({ r, label }: { r: ExpResult; label: string }) {
           <Num
             v={r.metrics.postWindowDischargeMWh}
             unit="MWh"
-            src="BESS energy discharged > 2 s after the DR window, worst run"
+            src="BESS energy discharged > 2 s after the request window, worst run"
           />
         </div>
         <div>Max cell temperature</div>
@@ -470,7 +471,7 @@ export function ExperimentDetail() {
             area={AREA}
             display={
               <span>
-                DR at <Num v={e.scenario.drStartS} unit="s" />, lasting{" "}
+                Request at <Num v={e.scenario.drStartS} unit="s" />, lasting{" "}
                 <Num v={e.scenario.drDurationS} unit="s" />; horizon <Num v={e.scenario.horizonS} unit="s" />
               </span>
             }
@@ -509,6 +510,7 @@ export function ExperimentDetail() {
         Runs on head v{head.version} ({head.validationStatus}). Virtual clock at 1 ms resolution near
         disturbances; the same seed gives the same trace. Jobs queue with visible progress in the top bar.
       </p>
+      <p className="small muted">{FULL_REQUEST_LINE}</p>
       {can(AREA) && (
         <ActionButton
           primary

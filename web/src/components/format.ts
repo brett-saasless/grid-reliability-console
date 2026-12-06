@@ -9,9 +9,18 @@ export function fmtDuration(ms: number): string {
   return `${trim(ms / 3_600_000)} h`;
 }
 
-export function fmtTime(ms?: number) {
+// Console times are fixed UTC-8, labelled PST all year.
+const PST_OFFSET_MS = 8 * 3_600_000;
+
+export function fmtTime(ms?: number): string {
   if (!ms) return "—";
-  return new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  return new Date(ms - PST_OFFSET_MS).toISOString().replace("T", " ").slice(0, 16) + " PST";
+}
+
+// fmtDate is the PST calendar date of a time.
+export function fmtDate(ms?: number): string {
+  if (!ms) return "—";
+  return new Date(ms - PST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 // plural picks the word ending for a count: plural(n, " is", "s are").

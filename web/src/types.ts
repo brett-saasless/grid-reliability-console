@@ -34,6 +34,7 @@ export interface Site {
   name: string;
   utility: string;
   status: string;
+  largeLoadTariff?: string;
   sources?: Sources;
 }
 export interface Building {
@@ -50,6 +51,8 @@ export interface Building {
   customer?: string;
   workloadProfile?: string;
   flexLoadPercent?: number;
+  opportunisticLoadMW?: number;
+  contractedITMW?: number;
 }
 export interface Service {
   id: string;

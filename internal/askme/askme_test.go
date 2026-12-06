@@ -8,12 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestKnowledgeIsCurrent(t *testing.T) {
+	skipWithoutPlantDesk(t, "../..")
 	got, err := BuildKnowledge("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -24,6 +26,55 @@ func TestKnowledgeIsCurrent(t *testing.T) {
 	for _, private := range []string{"00-role-research.md](", "cost.json", "run-log.json", "/Users/", "brettevanssf", "@saasless", "sk-ant-", "GRIDRC_ASKME_API_KEY="} {
 		if strings.Contains(Knowledge, private) {
 			t.Errorf("knowledge pack contains %q, which must not reach the public chat", private)
+		}
+	}
+}
+
+// The pack is generated from the docs and code, so an old term can leak back in
+// through it. (It may name the company, by the AskMe decision; that is not checked.)
+var oldTerms = regexp.MustCompile(`\bDR\b|(?i:chilled)|(?i:promote the ladder)`)
+
+func TestPackUsesPublicTerms(t *testing.T) {
+	if locs := oldTerms.FindAllStringIndex(Knowledge, 5); len(locs) > 0 {
+		for _, l := range locs {
+			a, b := max(l[0]-60, 0), min(l[1]+60, len(Knowledge))
+			t.Errorf("old term %q in knowledge.md: ...%s...", Knowledge[l[0]:l[1]], strings.ReplaceAll(Knowledge[a:b], "\n", " "))
+		}
+	}
+	// Pass 2's public terms reach the pack.
+	for _, term := range []string{"opportunistic", "peak trimming"} {
+		if !strings.Contains(strings.ToLower(Knowledge), term) {
+			t.Errorf("knowledge.md does not mention %q; run make askme", term)
+		}
+	}
+	// Pass 2's headline data, not only its words.
+	for _, want := range []string{
+		"opportunistic 6 MW",
+		"Tessel River Large Load Service",
+		"| Contracted IT MW (incl. opportunistic) | Opportunistic MW |",
+		"Utility capacity backing firm IT",
+		"Nameplate utilization",
+	} {
+		if !strings.Contains(Knowledge, want) {
+			t.Errorf("knowledge.md does not carry %q; run make askme", want)
+		}
+	}
+}
+
+// The seed workspace's buildings table carries each building's contracted
+// IT and opportunistic block, as Design of record reads them.
+func TestSeedSectionBuildingsCarryContractedAndOpportunistic(t *testing.T) {
+	s, err := seedSection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| ID | Name | Site | Status | Energize | Customer | Contracted IT MW (incl. opportunistic) | Opportunistic MW |",
+		"| B-5 | Larch Hollow DH3 | SITE-1 | commissioning | ",
+		"| 48 | 6 |",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("seed section missing %q", want)
 		}
 	}
 }
@@ -219,5 +270,26 @@ func TestDisconnectChargesTheBooking(t *testing.T) {
 	}
 	if got := s.Remaining(); got != 1_000_000-res.Tokens {
 		t.Fatalf("remaining = %d, want %d", got, 1_000_000-res.Tokens)
+	}
+}
+
+func TestVisitorContextNamesApp(t *testing.T) {
+	got := Visitor{App: AppPlantDesk, Page: "Tenants (/tenants)"}.context()
+	for _, want := range []string{"App: Plant Desk\n", "Page open: Tenants (/tenants)\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "Acting as:") {
+		t.Error("Plant Desk has no persona line")
+	}
+}
+
+func TestInstructionsCoverBothApps(t *testing.T) {
+	in := instructions("")
+	for _, want := range []string{"Grid Reliability Console", "Plant Desk", "gridrc-workspace", "not affiliated", "You have no tools"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("instructions missing %q", want)
+		}
 	}
 }

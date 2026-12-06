@@ -19,10 +19,10 @@ type Preset struct {
 
 // Presets is the catalogue ApplyPreset accepts, in display order.
 var Presets = []Preset{
-	{"dr-during-rollout", "DR event during a rollout", "Activates DR event EVT-1, so the deploy-safety panel holds every rollout. Try starting RO-1."},
+	{"dr-during-rollout", "Flexibility request during a rollout", "Activates flexibility request EVT-1, so the deploy-safety panel holds every rollout. Try starting RO-1."},
 	{"spent-budget", "authn error budget spent", "Raises authn's observed 30-day bad-event ratio past its objective, exhausting the budget and holding authn rollouts."},
 	{"thin-reserve", "Raise the SoC reserve floor to 65 %", "Requests safety.socReserveFloorPercent = 65 %. It is a parametric safety rule, so it waits for a controls/EE persona to confirm it; then experiments go stale."},
-	{"low-soc", "Twin SoC below the reserve floor", "Sets the twin's live SoC snapshot to 42 %, below the 50 % floor, holding rollouts."},
+	{"low-soc", "Twin SoC below the reserve floor", "Sets the twin's live SoC snapshot to 15 %, below the 20 % floor, holding rollouts."},
 }
 
 // ApplyPreset applies a preset as the given persona.
@@ -54,7 +54,7 @@ func (w *Workspace) ApplyPreset(ctx context.Context, p *model.Persona, id string
 	case "thin-reserve":
 		return w.SetParam(ctx, p, sim.PSoCFloor, 65)
 	case "low-soc":
-		return w.Patch(ctx, p, "live", "LIVE-1", map[string]any{"socPercent": 42.0})
+		return w.Patch(ctx, p, "live", "LIVE-1", map[string]any{"socPercent": 15.0})
 	}
 	return nil, refusal.Newf(refusal.SLOPreset, "pick a preset from the list", "%q is not a preset", id)
 }

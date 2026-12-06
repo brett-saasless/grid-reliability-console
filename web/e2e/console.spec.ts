@@ -1,10 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { PERSONAS, SEED, WORKSPACE_ID } from "./seed";
 
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 // start creates a fresh workspace and returns its base URL, which carries the persona.
+async function boxOf(loc: Locator) {
+  const b = await loc.boundingBox();
+  if (!b) throw new Error("element has no box");
+  return b;
+}
+
 async function start(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Start my workspace" }).click();
@@ -56,7 +62,7 @@ test("walk one hazard from control structure to evidence in under five clicks", 
   await page.goto(`${base}/control-structure`);
   await page.getByRole("button", { name: /N-DISP dispatch-gateway/ }).click(); // 1: select node
   await page.getByRole("link", { name: "UCA-3" }).first().click(); // 2: the UCA
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("after the DR window closed");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("after the request window closed");
   await expect(page.getByText("H-4").first()).toBeVisible();
   await page.getByRole("link", { name: "GD-2" }).click(); // 3: evidence record
   await expect(page.getByText("imported, unconfirmed")).toBeVisible();
@@ -64,6 +70,26 @@ test("walk one hazard from control structure to evidence in under five clicks", 
   await page.getByRole("navigation", { name: "Chain" }).getByRole("link", { name: "UCA-3" }).click(); // 4: back up
   await page.getByRole("link", { name: "EXP-2" }).click(); // 5: the experiment
   await expect(page.getByText("Design-change run")).toBeVisible();
+});
+
+test("Design of record lists the Wrenmoor Quay facility and its building", async ({ page }) => {
+  const base = await start(page);
+  await page.goto(`${base}/design-of-record`);
+  await expect(page.getByText("Wrenmoor Quay facility", { exact: true })).toBeVisible();
+  await expect(page.getByText("Wrenmoor Quay", { exact: true })).toBeVisible();
+});
+
+test("Design of record shows utilization metrics and the tariff line", async ({ page }) => {
+  const base = await start(page);
+  await page.goto(`${base}/design-of-record`);
+  await expect(page.getByText("Utility capacity backing firm IT")).toBeVisible();
+  await expect(page.getByText("Nameplate utilization")).toBeVisible();
+  await expect(page.getByText("28.6% (40.5% with peak trimming)")).toBeVisible();
+  await expect(
+    page.getByText("Large-load tariff: Tessel River Large Load Service (fictional)"),
+  ).toBeVisible();
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(results.violations).toEqual([]);
 });
 
 test("edit a parameter, see recompute and stale flags; refusals name the rule", async ({ page }) => {
@@ -118,7 +144,7 @@ test("only controls/EE confirms plant-touching tiers; hard rules lock thermal ru
 
 test("a validated twin promotes simulation insights, and compliance is read-only", async ({ page }) => {
   const base = await start(page);
-  await page.goto(`${base}/experiments/EXP-10`);
+  await page.goto(`${base}/experiments/EXP-7`);
   await page.getByRole("button", { name: "Promote insight" }).click();
   await expect(page.getByText("promoted", { exact: true }).first()).toBeVisible();
   await asPersona(page, PERSONAS.compliance.name);
@@ -209,7 +235,7 @@ test("a forged persona id in a fresh browser opens read-only, never as the SRE",
 });
 
 test("AskMe streams an answer and is hidden when the server has no key", async ({ page }) => {
-  await start(page);
+  const base = await start(page);
   await expect(page.getByRole("button", { name: "AskMe" })).toHaveCount(0); // this server has no AskMe key
   // Turn the button on and stub the answer in the browser: no model is called.
   await enableAskMe(page);
@@ -228,7 +254,31 @@ test("AskMe streams an answer and is hidden when the server has no key", async (
     });
   });
   await page.reload();
-  await page.getByRole("button", { name: "AskMe" }).click();
+  // The pill floats at the bottom-right and never covers the page's last element.
+  const pill = page.getByRole("button", { name: "AskMe", exact: true });
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    const box = await boxOf(pill);
+    expect(size.width - (box.x + box.width)).toBeLessThanOrEqual(24);
+    expect(size.height - (box.y + box.height)).toBeLessThanOrEqual(24);
+  }
+  await page.goto(`${base}/traceability`);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const pillBox = await boxOf(pill);
+  const row = await boxOf(page.locator("main > :last-child"));
+  const overlaps =
+    row.x < pillBox.x + pillBox.width &&
+    pillBox.x < row.x + row.width &&
+    row.y < pillBox.y + pillBox.height &&
+    pillBox.y < row.y + row.height;
+  expect(overlaps).toBe(false);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${base}/`);
+  await pill.click();
+  await expect(pill).toBeHidden();
   const panel = page.getByRole("complementary", { name: /AskMe/ });
   await expect(panel).toContainText("Other topics: use your own AI assistant");
   await panel.getByRole("button", { name: "Who built this, and how?" }).click();

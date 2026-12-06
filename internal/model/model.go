@@ -91,11 +91,13 @@ type Persona struct {
 
 // Site is a fictional campus or lab.
 type Site struct {
-	ID      string            `json:"id"`
-	Name    string            `json:"name"`
-	Utility string            `json:"utility"`
-	Status  string            `json:"status"`
-	Sources map[string]string `json:"sources,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Utility string `json:"utility"`
+	Status  string `json:"status"`
+	// LargeLoadTariff names the utility's large-load tariff, if any.
+	LargeLoadTariff string            `json:"largeLoadTariff,omitempty"`
+	Sources         map[string]string `json:"sources,omitempty"`
 }
 
 // Building is one data hall building on a site.
@@ -110,7 +112,7 @@ type Building struct {
 	Status        string            `json:"status"`
 	Sources       map[string]string `json:"sources,omitempty"`
 	// The plant-product view: when the building energizes, for whom, and how
-	// its load behaves (traditional, ai-variable or mixed).
+	// its load behaves (traditional, ai-variable, mixed or inference).
 	EnergizeAtMs    int64  `json:"energizeAtMs,omitempty"`
 	Customer        string `json:"customer,omitempty"`
 	WorkloadProfile string `json:"workloadProfile,omitempty"`
@@ -118,6 +120,20 @@ type Building struct {
 	// flexible (curtailable during a DR event); the rest is firm. Nil means
 	// not agreed yet.
 	FlexLoadPercent *float64 `json:"flexLoadPercent,omitempty"`
+	// ContractedITMW is the IT load sold to tenants when that differs from
+	// the installed ITLoadMW. Nil means the whole ITLoadMW.
+	ContractedITMW *float64 `json:"contractedITMW,omitempty"`
+	// OpportunisticLoadMW is load beyond the SLA, inside the IT nameplate,
+	// that the EMS caps first in a flexibility request. Nil means none.
+	OpportunisticLoadMW *float64 `json:"opportunisticLoadMW,omitempty"`
+}
+
+// OpportunisticMW is the building's opportunistic load, 0 when none is set.
+func (b *Building) OpportunisticMW() float64 {
+	if b == nil || b.OpportunisticLoadMW == nil {
+		return 0
+	}
+	return *b.OpportunisticLoadMW
 }
 
 // Service is an owned or adjacent software service.

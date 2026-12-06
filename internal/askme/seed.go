@@ -69,8 +69,22 @@ func seedSection() (string, error) {
 		{"sites", "Sites", []string{"ID", "Name", "Utility", "Status"}, func(m map[string]any) []string {
 			return []string{str(m["id"]), str(m["name"]), str(m["utility"]), str(m["status"])}
 		}},
-		{"buildings", "Buildings", []string{"ID", "Name", "Site", "Status", "Energize", "Customer"}, func(m map[string]any) []string {
-			return []string{str(m["id"]), str(m["name"]), str(m["siteId"]), str(m["status"]), date(m["energizeAtMs"]), str(m["customer"])}
+		// Contracted IT is the seed's contractedITMW (opportunistic block included), else the IT
+		// load, as Design of record reads it (web/src/plantMetrics.ts); the lab and an unassigned
+		// building have no contract.
+		{"buildings", "Buildings", []string{"ID", "Name", "Site", "Status", "Energize", "Customer", "Contracted IT MW (incl. opportunistic)", "Opportunistic MW"}, func(m map[string]any) []string {
+			contracted := m["contractedITMW"]
+			if contracted == nil {
+				contracted = m["itLoadMW"]
+			}
+			cIT, oMW := str(contracted), str(m["opportunisticLoadMW"])
+			if oMW == "" {
+				oMW = "0"
+			}
+			if str(m["status"]) == "lab" || str(m["customer"]) == "unassigned" {
+				cIT, oMW = "—", "—"
+			}
+			return []string{str(m["id"]), str(m["name"]), str(m["siteId"]), str(m["status"]), date(m["energizeAtMs"]), str(m["customer"]), cIT, oMW}
 		}},
 		{"losses", "Losses", []string{"ID", "Loss"}, func(m map[string]any) []string {
 			return []string{str(m["id"]), str(m["title"])}
@@ -202,7 +216,8 @@ func date(v any) string {
 	if !ok || ms == 0 {
 		return ""
 	}
-	return time.UnixMilli(int64(ms)).UTC().Format("2006-01-02")
+	// The pack shows PST dates (fixed UTC-8), so a time just after midnight UTC is the previous day.
+	return time.UnixMilli(int64(ms)).In(time.FixedZone("PST", -8*3600)).Format("2006-01-02")
 }
 
 func tier(v any) string {

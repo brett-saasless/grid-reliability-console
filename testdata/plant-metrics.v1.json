@@ -1,0 +1,14 @@
+{
+  "schema": "plant-metrics.v1",
+  "note": "Shared by the console (web/src/plantMetrics.fixture.test.ts), Plant Desk (pm/src/engine/metricsFixture.test.ts) and the seed (internal/seedgen/metricsfixture_test.go). Inputs come from the seed buildings; firmMW is the console's derived firm MW.",
+  "rows": [
+    { "id": "B-1", "itMW": 50, "mechMW": 20, "firmMW": 20, "workload": "training", "bessPowerMW": 70, "bessDurationH": 4,
+      "expect": { "firmBackingPct": 28.6, "firmBackingTrimmedPct": 40.5, "nameplateUtilizationPct": 85 } },
+    { "id": "B-2", "itMW": 50, "mechMW": 20, "firmMW": 40, "workload": "other", "bessPowerMW": 70, "bessDurationH": 4,
+      "expect": { "firmBackingPct": 57.1, "firmBackingTrimmedPct": 69.0, "nameplateUtilizationPct": 60 } },
+    { "id": "B-5", "itMW": 50, "mechMW": 20, "firmMW": 42, "workload": "other", "bessPowerMW": 70, "bessDurationH": 4,
+      "expect": { "firmBackingPct": 60.0, "firmBackingTrimmedPct": 71.9, "nameplateUtilizationPct": 60 } },
+    { "id": "B-6", "itMW": 50, "mechMW": 20, "firmMW": 40, "workload": "other", "bessPowerMW": 70, "bessDurationH": 4,
+      "expect": { "firmBackingPct": 57.1, "firmBackingTrimmedPct": 69.0, "nameplateUtilizationPct": 60 } }
+  ]
+}

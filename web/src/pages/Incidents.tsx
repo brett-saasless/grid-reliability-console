@@ -162,7 +162,7 @@ export function IncidentDetail() {
         <table>
           <thead>
             <tr>
-              <th>Time (UTC)</th>
+              <th>Time</th>
               <th>Kind</th>
               <th>Entry</th>
             </tr>

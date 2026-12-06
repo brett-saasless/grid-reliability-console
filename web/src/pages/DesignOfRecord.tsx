@@ -10,6 +10,7 @@ import { Status } from "../components/Status";
 import { useAction } from "../hooks/useAction";
 import { useIsHighlighted, useWorkspace } from "../store";
 import { roleName } from "../roles";
+import { buildingMetrics, firmBackingLabel } from "../plantMetrics";
 import type { ParamDef } from "../types";
 
 function ParamRow({ d, value }: { d: ParamDef; value: number }) {
@@ -240,55 +241,62 @@ export default function DesignOfRecord() {
             <th className="num">BESS power</th>
             <th className="num">BESS duration</th>
             <th>Status</th>
+            <th className="num">Utility capacity backing firm IT</th>
+            <th className="num">Nameplate utilization</th>
           </tr>
         </thead>
         <tbody>
-          {state.buildings.map((b) => (
-            <tr key={b.id}>
-              <td className="mono">{b.id}</td>
-              <td>
-                <InlineEdit kind="building" id={b.id} field="name" value={b.name} area="inventory" />
-              </td>
-              <td className="mono">{b.siteId}</td>
-              {(["itLoadMW", "mechLoadMW", "bessPowerMW"] as const).map((f) => (
-                <td key={f} className="num">
+          {state.buildings.map((b) => {
+            const m = buildingMetrics(b);
+            return (
+              <tr key={b.id}>
+                <td className="mono">{b.id}</td>
+                <td>
+                  <InlineEdit kind="building" id={b.id} field="name" value={b.name} area="inventory" />
+                </td>
+                <td className="mono">{b.siteId}</td>
+                {(["itLoadMW", "mechLoadMW", "bessPowerMW"] as const).map((f) => (
+                  <td key={f} className="num">
+                    <InlineEdit
+                      kind="building"
+                      id={b.id}
+                      field={f}
+                      value={b[f]}
+                      type="number"
+                      unit="MW"
+                      src={b.sources?.[f]}
+                      area="inventory"
+                    />
+                  </td>
+                ))}
+                <td className="num">
                   <InlineEdit
                     kind="building"
                     id={b.id}
-                    field={f}
-                    value={b[f]}
+                    field="bessDurationH"
+                    value={b.bessDurationH}
                     type="number"
-                    unit="MW"
-                    src={b.sources?.[f]}
+                    unit="h"
+                    src={b.sources?.bessDurationH}
                     area="inventory"
                   />
                 </td>
-              ))}
-              <td className="num">
-                <InlineEdit
-                  kind="building"
-                  id={b.id}
-                  field="bessDurationH"
-                  value={b.bessDurationH}
-                  type="number"
-                  unit="h"
-                  src={b.sources?.bessDurationH}
-                  area="inventory"
-                />
-              </td>
-              <td>
-                <InlineEdit
-                  kind="building"
-                  id={b.id}
-                  field="status"
-                  value={b.status}
-                  type="select"
-                  options={["pre-operational", "commissioning", "lab"]}
-                  area="inventory"
-                />
-              </td>
-            </tr>
-          ))}
+                <td>
+                  <InlineEdit
+                    kind="building"
+                    id={b.id}
+                    field="status"
+                    value={b.status}
+                    type="select"
+                    options={["pre-operational", "commissioning", "lab"]}
+                    area="inventory"
+                  />
+                </td>
+                <td className="num">{firmBackingLabel(m)}</td>
+                <td className="num">{m ? `${m.nameplateUtilizationPct}%` : "—"}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       <p className="small muted">
@@ -310,6 +318,9 @@ export default function DesignOfRecord() {
               <td className="mono">{s.id}</td>
               <td>
                 <InlineEdit kind="site" id={s.id} field="name" value={s.name} area="inventory" />
+                {s.largeLoadTariff && (
+                  <div className="small muted">Large-load tariff: {s.largeLoadTariff}</div>
+                )}
               </td>
               <td>
                 <InlineEdit kind="site" id={s.id} field="utility" value={s.utility} area="inventory" />

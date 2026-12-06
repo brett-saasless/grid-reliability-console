@@ -30,7 +30,7 @@
 ## pm
 ### Current
 <!-- Q1-ID-03 · round 1 -->
-- Add an unsafe-control-action row for "dispatch gateway sends a setpoint after the DR window closed", with its loss scenarios, a proposed tier and a linked chaos-twin experiment.
+- Add an unsafe-control-action row for "dispatch gateway sends a setpoint after the request window closed", with its loss scenarios, a proposed tier and a linked chaos-twin experiment.
 - Add a feedback-path fault to the simulator: SoC telemetry frozen at its last value for N seconds.
 - Add a multiwindow burn-rate SLO for the public API gateway, authored in CUE and exported to OpenSLO.
 - Add a commissioning-evidence record type for a ±10% voltage step test, with its pass/fail assertion.
@@ -46,7 +46,7 @@
 ### Rounds
 #### Round 1 · 2026-11-03 · reviewed by Brett Evans
 <!-- Q1-ID-03 -->
-- Add an unsafe-control-action row for "dispatch gateway sends a setpoint after the DR window closed", with its loss scenarios, a proposed tier and a linked chaos-twin experiment.
+- Add an unsafe-control-action row for "dispatch gateway sends a setpoint after the request window closed", with its loss scenarios, a proposed tier and a linked chaos-twin experiment.
 - Add a feedback-path fault to the simulator: SoC telemetry frozen at its last value for N seconds.
 - Add a multiwindow burn-rate SLO for the public API gateway, authored in CUE and exported to OpenSLO.
 - Add a commissioning-evidence record type for a ±10% voltage step test, with its pass/fail assertion.
@@ -264,7 +264,7 @@
 <!-- Q1-VF-02 · round 1 -->
 - An edit to any entity recomputes downstream tiers, assertions, stale flags and scorecards in under 2 s for the seed workspace, on the hosted machine.
 - A full re-analyse of the seed catalog (all linked simulation experiments) finishes in under 60 s.
-- Simulator time is decoupled from wall time. A 4 h DR event simulates in seconds, and timestamps keep at least 1 ms resolution so 100 ms ride-through assertions are meaningful.
+- Simulator time is decoupled from wall time. A 4 h flexibility request simulates in seconds, and timestamps keep at least 1 ms resolution so 100 ms ride-through assertions are meaningful.
 - First meaningful paint of the main view in under 2 s on a laptop over a normal connection.
 - Hosted memory stays under 512 MB with five active workspaces.
 <!-- Q1-VF-03 · round 1 -->
@@ -293,7 +293,7 @@
 <!-- Q1-VF-02 -->
 - An edit to any entity recomputes downstream tiers, assertions, stale flags and scorecards in under 2 s for the seed workspace, on the hosted machine.
 - A full re-analyse of the seed catalog (all linked simulation experiments) finishes in under 60 s.
-- Simulator time is decoupled from wall time. A 4 h DR event simulates in seconds, and timestamps keep at least 1 ms resolution so 100 ms ride-through assertions are meaningful.
+- Simulator time is decoupled from wall time. A 4 h flexibility request simulates in seconds, and timestamps keep at least 1 ms resolution so 100 ms ride-through assertions are meaningful.
 - First meaningful paint of the main view in under 2 s on a laptop over a normal connection.
 - Hosted memory stays under 512 MB with five active workspaces.
 <!-- Q1-VF-03 -->

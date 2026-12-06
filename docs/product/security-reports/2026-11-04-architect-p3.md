@@ -1,4 +1,4 @@
-SECURITY ARCHITECTURE REVIEW — Grid Reliability Console (Verrus, product track)
+SECURITY ARCHITECTURE REVIEW — Grid Reliability Console (product track)
 
 Artifact: docs/product/02-design.md          Artifact kind: architecture
 Artifact-hash: 1fa6c48ddef1d0e4aed3d12282b83f24a1b8ae1f4e27e7e2882fa8d2b6e58fa0          Reviewed: 2026-11-04

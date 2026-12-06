@@ -11,7 +11,7 @@ Amended 2026-11-04 after run `run-1793758177311-3181`, per security decision D21
 - Role research, adversarially critiqued (kept private, not in the public repo). Every claim is labelled [V] verified, [I] inference or [O] opinion. §5a covers modern standards; §5b holds the STPA and chaos-twin evidence chain.
 - `docs/domains/grid-bess-sre/`: domain pack of house rules. Drafted by Claude as an accepted assumption; reviewed by Brett Evans.
 
-**What this is:** a work sample of what a **Staff SRE, Software Infrastructure** at a grid-interactive data center developer (the Verrus posting) would plausibly build in months 0–12. It is framed as a product seed. Every company, site, utility and number in it is fictional.
+**What this is:** a work sample of what a **Staff SRE, Software Infrastructure** at a grid-interactive data center developer (the job posting that prompted it) would plausibly build in months 0–12. It is framed as a product seed. Every company, site, utility and number in it is fictional.
 
 ## 1. Problem and pain
 
@@ -39,7 +39,7 @@ Three supporting gaps:
   - Controls/EE engineers, who confirm tier assignments and sign off on anything touching BESS, inverters or PLCs.
   - Service teams adopting SLOs and hazard assertions.
 - **R5** Read-only views serve eng leadership and a grid-compliance lead. The compliance lead pulls commissioning and ride-through evidence.
-- **R6** The near-term audience is a Verrus evaluator who stress-tests the tool by changing its data.
+- **R6** The near-term audience is an evaluator at the hiring company who stress-tests the tool by changing its data.
 
 ## 3. Current alternatives
 
@@ -81,7 +81,7 @@ Any change re-runs what it touches. Safety rules are enforced rather than rememb
   - Error budget remaining per owned service
   - Commissioning-evidence completeness against the requirement checklist
 - **R12** Demo success: a domain reviewer walks one hazard end to end, from control structure to evidence, in under 5 minutes, without flagging an implausible number.
-- **R13** The Verrus evaluator can adjust or change any of the data easily, so they can stress-test the tool. In the customer's words: "i want the evaluator at verrus to be able to adjust/change any of the data easily so they can stress test the tool".
+- **R13** The evaluator can adjust or change any of the data easily, so they can stress-test the tool. In the customer's words: "i want the evaluator at [the hiring company] to be able to adjust/change any of the data easily so they can stress test the tool".
 - **R60** Targets for the R11 metrics, and what "easily" in R13 means:
   - Thresholds:
     - ≥ 80% of UCAs with a confirmed tier and a linked experiment
@@ -110,7 +110,7 @@ The hero is built deep; the support modules work but are lighter.
   - **Control faults:** lost or late setpoint, duplicate dispatch.
   - **Feedback faults:** stale or biased SoC telemetry, delayed Modbus poll, dropped NATS ack, frozen PCS readback.
   - **Canonical faults** include a 0.5 p.u. three-phase dip for 150 ms, taken from published parameters (research §5b link 7).
-- **R20** Randomised parameter sweeps, within realistic limits, on any loss scenario: depth, duration, timing relative to DR or ride-through windows, and compound faults. The catalog prompts for faults that land inside timing windows.
+- **R20** Randomised parameter sweeps, within realistic limits, on any loss scenario: depth, duration, timing relative to flexibility request or ride-through windows, and compound faults. The catalog prompts for faults that land inside timing windows.
 - **R21** Temporal hazard assertions, all in one shape: trigger → delay bound → response holds for T.
   - They are evaluated on every simulator run and on GameDay recordings.
   - Each assertion has a known-good and a known-bad self-test.
@@ -146,7 +146,7 @@ The hero is built deep; the support modules work but are lighter.
   - It records full-load, no-load and ±10% voltage step tests, ride-through events, and load-model data.
   - Disturbance traces export as COMTRADE and JSON.
   - It never claims "compliant"; it shows evidence and coverage.
-- **R29** Deploy-safety policy panel. Rollouts are held or slowed during DR events, below the SoC reserve floor, when the error budget is exhausted, or inside GameDay windows.
+- **R29** Deploy-safety policy panel. Rollouts are held or slowed during flexibility requests, below the SoC reserve floor, when the error budget is exhausted, or inside GameDay windows.
 - **R30** Coverage scorecards per R11.
 - **R31** In-app "method and sources" page. It labels the STPA chaos-twin tiering as a novel synthesis and cites the verified sources.
 - **R32** Product-seed page. It positions the product for grid-interactive data center operators and includes a pricing sketch. No billing machinery.
@@ -177,7 +177,7 @@ The hero is built deep; the support modules work but are lighter.
 
 **Non-goals**
 - **R38** No connection to real hardware or to real Modbus, DNP3 or IEC 61850 devices. The simulator is the only plant.
-- **R39** No real Verrus data, sites, utilities or trademarks. The company, sites and utilities are all fictional.
+- **R39** No real data, sites, utilities or trademarks from the hiring company or anyone else. The company, sites and utilities are all fictional.
 - **R40** No production-grade multi-tenancy, no user accounts or credentials (personas only, R62), and no real paging integrations.
 
 ## 7. Constraints and risks
@@ -187,7 +187,7 @@ The hero is built deep; the support modules work but are lighter.
   - Support: role avatars, the per-persona edit matrix beyond the controls/EE rule (R63), workspace retention features (R61), and COMTRADE import.
 - **R42** Two ways to run it: locally with one command, and at a hosted URL the evaluator opens with nothing to install.
 - **R43** Risk: domain implausibility. Every seed number traces to the verified research or to a labelled parameter. BESS sizing is a parameter. Timescales come from published values.
-- **R44** Risk: impersonation. A persistent "fictional data" banner appears on every screen, and there are no Verrus marks or real names.
+- **R44** Risk: impersonation. A persistent "fictional data" banner appears on every screen, and there are no real company marks or names.
 - **R45** Risk: overclaiming. Mitigated by R31.
 - **R46** Risk: evaluator edits breaking the app. Every edit is validated, refusals are visible (R37), and reset to seed is always available (R36).
 - **R61** Risks of the hosted, no-login deploy, and their limits:

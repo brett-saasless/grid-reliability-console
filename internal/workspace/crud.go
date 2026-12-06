@@ -34,7 +34,9 @@ func kindByName(name string) (model.Kind, error) {
 
 // userSource is the provenance recorded on a value a persona typed in.
 func (w *Workspace) userSource(p *model.Persona) string {
-	return fmt.Sprintf("user-entered by %s (%s), %s UTC", p.Name, p.Role, time.UnixMilli(w.deps.Clock.NowMs()).UTC().Format("2006-01-02 15:04"))
+	// People see fixed UTC-8, labelled PST all year.
+	pst := time.FixedZone("PST", -8*3600)
+	return fmt.Sprintf("user-entered by %s (%s), %s PST", p.Name, p.Role, time.UnixMilli(w.deps.Clock.NowMs()).In(pst).Format("2006-01-02 15:04"))
 }
 
 // Patch edits fields of one entity through the full validation path.

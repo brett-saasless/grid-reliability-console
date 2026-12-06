@@ -407,24 +407,24 @@ func TestOldExportGetsNewParamDefaults(t *testing.T) {
 	}
 	st, _ := w.Snapshot()
 	head := st.Versions[len(st.Versions)-1]
-	if v, ok := head.Params[sim.PFlexLoadPercent]; !ok || v != 30 {
-		t.Fatalf("flexible share after import: %v %v, want the default 30", v, ok)
+	if v, ok := head.Params[sim.PFlexLoadPercent]; !ok || v != 60 {
+		t.Fatalf("flexible share after import: %v %v, want the default 60", v, ok)
 	}
 	if _, err := w.RunExperiment(ctx, sre, "EXP-11", false); err != nil {
 		t.Fatalf("run after importing an old export: %v", err)
 	}
 }
 
-// The seeded curtailment ladder is promotable as the README says: its design
-// run passes every run of its sweep, and promoting it turns the ladder on.
-func TestSeededLadderPromotes(t *testing.T) {
+// The curtailment ladder is already on by default, so there is nothing to
+// promote: EXP-10's design change switches it off, its design run fails every
+// run of the sweep, and promotion is refused with the ladder left on.
+func TestSeededLadderOffIsNotPromotable(t *testing.T) {
 	e := newEnv(t, workspace.Config{Local: true})
 	w := e.ws(t)
-	if _, err := w.Promote(context.Background(), w.Persona(pSRE), "EXP-10"); err != nil {
-		t.Fatalf("promote EXP-10: %v", err)
-	}
+	_, err := w.Promote(context.Background(), w.Persona(pSRE), "EXP-10")
+	wantRule(t, err, refusal.PromoteDesignFails)
 	st, _ := w.Snapshot()
 	if v := st.Versions[len(st.Versions)-1].Params[sim.PLadderEnabled]; v != 1 {
-		t.Fatalf("head ladder switch after promotion: %v, want 1", v)
+		t.Fatalf("head ladder switch after the refused promotion: %v, want 1", v)
 	}
 }

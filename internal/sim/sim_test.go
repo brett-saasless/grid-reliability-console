@@ -21,7 +21,7 @@ func testParams() map[string]float64 {
 		PHeatingCPerS: 0.012, PCoolingPerS: 0.0012, PAmbientC: 25, PBMSTripC: 55,
 		PSoCFloor: 50, PFreshnessMs: 5000, PDRImportLimitMW: 0, PDRCurtailWithinMs: 60000, PRideThroughRestoreMs: 100,
 		PToleranceRMSEPercent: 5,
-		PFlexLoadPercent: 30, PLadderEnabled: 0, PCoolingShed: 25, PCoolingRampS: 60, PServerCapRampS: 10,
+		PFlexLoadPercent:      30, PLadderEnabled: 0, PCoolingShed: 25, PCoolingRampS: 60, PServerCapRampS: 10,
 	}
 }
 
@@ -257,8 +257,9 @@ func TestCurtailmentLadder(t *testing.T) {
 		}
 	}
 	cool, caps := maxOf(tr.Channels["cooling_shed_mw"]), maxOf(tr.Channels["server_cap_mw"])
-	if cool < 4.9 || caps <= 0 || caps > 15 {
-		t.Fatalf("ladder order: cooling %g MW (want its 5 MW max first), caps %g MW (want some, at most the 15 MW flexible share)", cool, caps)
+	flexMW := on[PITLoadMW] * on[PFlexLoadPercent] / 100
+	if cool < 4.9 || caps <= 0 || caps > flexMW {
+		t.Fatalf("ladder order: cooling %g MW (want its 5 MW max first), caps %g MW (want some, at most the %g MW flexible share)", cool, caps, flexMW)
 	}
 	last := len(tr.T) - 1
 	if tr.Channels["cooling_shed_mw"][last] != 0 || tr.Channels["server_cap_mw"][last] != 0 {

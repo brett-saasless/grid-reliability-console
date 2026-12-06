@@ -16,7 +16,7 @@ export default function DeploySafety() {
     <>
       <h1>Deploy-safety policy</h1>
       <p className="muted small">
-        Rollouts are held during a DR event, with twin SoC under the reserve floor, with the service's error
+        Rollouts are held during a flexibility request, with twin SoC under the reserve floor, with the service's error
         budget exhausted, or inside a running GameDay; they are slowed to a 5 % canary when the budget is
         under 25 %. Change management is a top cause of IT outages (Uptime Institute 2025).
       </p>
