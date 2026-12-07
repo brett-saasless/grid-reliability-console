@@ -16,8 +16,8 @@ import { roleName, roleNames } from "../roles";
 import { headVersion, isUnrunGameDay, missingSignoffs } from "../selectors";
 import { useWorkspace } from "../store";
 import type { Building, Requirement } from "../types";
-import { fmtDate } from "../components/format";
-import { LADDER_PHRASE } from "../copy";
+import { firmFlexSplit, fmtDate } from "../components/format";
+import { BACKUP_LINE, LADDER_PHRASE } from "../copy";
 
 // The plant-product view: is each building ready to energize, what stops it,
 // and which supplier, contractor or team owes the missing evidence. It reads
@@ -261,8 +261,7 @@ function BuildingCard({
 function loadSplit(b: Building): string {
   if (b.flexLoadPercent === undefined) return "firm/flexible split not agreed";
   const flex = (b.itLoadMW * b.flexLoadPercent) / 100;
-  const firm = b.itLoadMW - flex;
-  return flex === 0 ? `${firm} MW firm IT` : `${firm} MW firm + ${flex} MW flexible IT`;
+  return firmFlexSplit(b.itLoadMW, flex);
 }
 
 export default function Commissioning() {
@@ -410,10 +409,9 @@ export default function Commissioning() {
       <p className="small muted mt-16">
         Scope: the twin models the BESS, PCS, PLC points, the grid tie and the curtailment ladder
         (opportunistic load capped first, then the cooling-water setpoint, then server power caps on flexible
-        load). {LADDER_PHRASE}. The battery is the
-        backup power source; there is no diesel generator. Switchgear and UPS appear here only through their
-        commissioning tests and owners, not as simulated equipment. "Passed" means a recorded test graded
-        pass; this view shows evidence and coverage and never claims compliance.
+        load). {LADDER_PHRASE}. {BACKUP_LINE} Switchgear and UPS appear here only through their commissioning
+        tests and owners, not as simulated equipment. "Passed" means a recorded test graded pass; this view
+        shows evidence and coverage and never claims compliance.
       </p>
     </>
   );

@@ -5,8 +5,10 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 
+	"gridrc/internal/model"
 	"gridrc/specs"
 )
 
@@ -195,4 +197,203 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// repoRoot is the repository root, seen from this package's directory.
+const repoRoot = "../../"
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// TestSharedFactsAgree pins the shared-facts file, its two generated copies and
+// the seed, the specs and the Plant Desk snapshot to each other. Every failure
+// names the fact id.
+func TestSharedFactsAgree(t *testing.T) {
+	sp, err := specs.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := base(sp)
+	want, err := SharedFactsFiles(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) The files on disk are what the generator writes, byte for byte.
+	havePM := isDir(repoRoot + "pm")
+	for path, w := range want {
+		if !havePM && path == "pm/src/data/sharedFacts.gen.ts" {
+			continue
+		}
+		got, err := os.ReadFile(repoRoot + path)
+		if err != nil {
+			t.Errorf("%s: %v (run make seed)", path, err)
+			continue
+		}
+		if string(got) != string(w) {
+			t.Errorf("%s differs from the generator output (run make seed)", path)
+		}
+	}
+
+	raw, err := os.ReadFile(repoRoot + "testdata/shared-facts.v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Facts []SharedFact `json:"facts"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	facts := map[string]SharedFact{}
+	for _, f := range file.Facts {
+		facts[f.ID] = f
+	}
+	num := func(id string) float64 {
+		f, ok := facts[id]
+		if !ok {
+			t.Errorf("%s: missing from the shared-facts file", id)
+			return math.NaN()
+		}
+		v, ok := f.Value.(float64)
+		if !ok {
+			t.Errorf("%s: value %v is not a number", id, f.Value)
+			return math.NaN()
+		}
+		return v
+	}
+	str := func(id string) string {
+		f, ok := facts[id]
+		if !ok {
+			t.Errorf("%s: missing from the shared-facts file", id)
+			return ""
+		}
+		v, _ := f.Value.(string)
+		return v
+	}
+	eq := func(id string, got, want float64) {
+		if got != want {
+			t.Errorf("%s: file %v, expected %v", id, got, want)
+		}
+	}
+
+	// (b) Seed sites, buildings and batteries.
+	for _, s := range st.Sites {
+		if g := str("site." + s.ID + ".name"); g != s.Name {
+			t.Errorf("site.%s.name: file %q, seed %q", s.ID, g, s.Name)
+		}
+	}
+	for _, b := range st.Buildings {
+		eq("building."+b.ID+".itMW", num("building."+b.ID+".itMW"), b.ITLoadMW)
+		eq("building."+b.ID+".mechMW", num("building."+b.ID+".mechMW"), b.MechLoadMW)
+		eq("building."+b.ID+".feedMW", num("building."+b.ID+".feedMW"), b.ITLoadMW+b.MechLoadMW)
+		eq("battery."+b.ID+".mw", num("battery."+b.ID+".mw"), b.BESSPowerMW)
+		eq("battery."+b.ID+".mwh", num("battery."+b.ID+".mwh"), b.BESSPowerMW*b.BESSDurationH)
+		wantSrc := "sourced"
+		if b.Status == "lab" {
+			wantSrc = "assumed"
+		}
+		if g := facts["building."+b.ID+".itMW"].Source; g != wantSrc {
+			t.Errorf("building.%s.itMW: source %q, expected %q", b.ID, g, wantSrc)
+		}
+	}
+
+	// (c) Reserve, from the safety-rule default.
+	reserve := sp.Params["safety.socReserveFloorPercent"]
+	eq("battery.reservePct", num("battery.reservePct"), reserve.Default)
+	if !strings.Contains(reserve.Source, "Assumption") {
+		t.Errorf("battery.reservePct: param source %q does not say Assumption", reserve.Source)
+	}
+	// (d) Response deadline.
+	curtail := sp.Params["safety.drCurtailWithinMs"]
+	eq("request.responseWithinS", num("request.responseWithinS"), curtail.Default/1000)
+	if !strings.HasPrefix(curtail.Source, "Public reporting") {
+		t.Errorf("request.responseWithinS: param source %q does not start Public reporting", curtail.Source)
+	}
+	// (e) Longest request, from the seed's experiments.
+	var maxDR float64
+	for _, e := range st.Experiments {
+		maxDR = math.Max(maxDR, e.Scenario.DRDurationS)
+	}
+	eq("request.maxDurationMin", num("request.maxDurationMin")*60, maxDR)
+	// (f) Tariff.
+	var site2 *model.Site
+	for _, s := range st.Sites {
+		if s.ID == "SITE-2" {
+			site2 = s
+		}
+	}
+	if site2 == nil {
+		t.Fatal("seed has no SITE-2")
+	}
+	if g := str("tariff.SITE-2.name"); g != site2.LargeLoadTariff {
+		t.Errorf("tariff.SITE-2.name: file %q, seed %q", g, site2.LargeLoadTariff)
+	}
+	if !strings.Contains(site2.Sources["largeLoadTariff"], "ssumed") {
+		t.Errorf("tariff.SITE-2.name: seed source %q does not say assumed", site2.Sources["largeLoadTariff"])
+	}
+
+	// (g) The Plant Desk snapshot.
+	if !havePM {
+		return
+	}
+	snapRaw, err := os.ReadFile(repoRoot + "pm/public/data/sre-snapshot.json")
+	if err != nil {
+		t.Errorf("pm snapshot: %v", err)
+		return
+	}
+	var snap struct {
+		State struct {
+			Sites []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"sites"`
+			Buildings []struct {
+				ID            string  `json:"id"`
+				ITLoadMW      float64 `json:"itLoadMW"`
+				MechLoadMW    float64 `json:"mechLoadMW"`
+				BESSPowerMW   float64 `json:"bessPowerMW"`
+				BESSDurationH float64 `json:"bessDurationH"`
+			} `json:"buildings"`
+			PlanDesk struct {
+				Sites map[string]struct {
+					LargeLoadTariff *struct {
+						Name                string  `json:"name"`
+						ThresholdMW         float64 `json:"thresholdMW"`
+						MinDemandPct        float64 `json:"minDemandPct"`
+						TermYears           float64 `json:"termYears"`
+						FlexWaitMonthsSaved float64 `json:"flexWaitMonthsSaved"`
+					} `json:"largeLoadTariff"`
+				} `json:"sites"`
+			} `json:"planDesk"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(snapRaw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range snap.State.Sites {
+		if g := str("site." + s.ID + ".name"); g != s.Name {
+			t.Errorf("site.%s.name: file %q, snapshot %q", s.ID, g, s.Name)
+		}
+	}
+	for _, b := range snap.State.Buildings {
+		eq("building."+b.ID+".itMW", num("building."+b.ID+".itMW"), b.ITLoadMW)
+		eq("building."+b.ID+".mechMW", num("building."+b.ID+".mechMW"), b.MechLoadMW)
+		eq("battery."+b.ID+".mw", num("battery."+b.ID+".mw"), b.BESSPowerMW)
+		eq("battery."+b.ID+".mwh", num("battery."+b.ID+".mwh"), b.BESSPowerMW*b.BESSDurationH)
+	}
+	tf := snap.State.PlanDesk.Sites["SITE-2"].LargeLoadTariff
+	if tf == nil {
+		t.Error("tariff.SITE-2.name: snapshot SITE-2 has no largeLoadTariff")
+		return
+	}
+	if g := str("tariff.SITE-2.name"); g != tf.Name {
+		t.Errorf("tariff.SITE-2.name: file %q, snapshot %q", g, tf.Name)
+	}
+	eq("tariff.SITE-2.thresholdMW", num("tariff.SITE-2.thresholdMW"), tf.ThresholdMW)
+	eq("tariff.SITE-2.minDemandPct", num("tariff.SITE-2.minDemandPct"), tf.MinDemandPct)
+	eq("tariff.SITE-2.termYears", num("tariff.SITE-2.termYears"), tf.TermYears)
+	eq("tariff.SITE-2.flexWaitMonthsSaved", num("tariff.SITE-2.flexWaitMonthsSaved"), tf.FlexWaitMonthsSaved)
 }

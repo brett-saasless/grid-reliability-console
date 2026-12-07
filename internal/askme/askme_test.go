@@ -47,6 +47,18 @@ func TestPackUsesPublicTerms(t *testing.T) {
 			t.Errorf("knowledge.md does not mention %q; run make askme", term)
 		}
 	}
+	// Pass 3's files reach the code map.
+	for _, f := range []string{
+		"web/src/pages/FrontDoor.tsx",
+		"web/src/trail.ts",
+		"web/src/pages/Assumptions.tsx",
+		"pm/src/pages/Assumptions.tsx",
+		"web/src/sharedFacts.gen.ts",
+	} {
+		if !strings.Contains(Knowledge, f) {
+			t.Errorf("knowledge.md code map does not list %q; run make askme", f)
+		}
+	}
 	// Pass 2's headline data, not only its words.
 	for _, want := range []string{
 		"opportunistic 6 MW",

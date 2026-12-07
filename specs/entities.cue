@@ -55,7 +55,7 @@ package specs
 }
 #FaultParams: {
 	atS?:         number & >=0 & <=14400
-	durationMs?:  number & >=0 & <=7200000
+	durationMs?:  number & >=0 & <=14400000 // a fault may last the longest request, 4 h (drDurationS <= 14400)
 	depthPU?:     number & >=0 & <=0.9
 	stepPU?:      number & >=-0.1 & <=0.1
 	biasPercent?: number & >=-20 & <=20

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BrowserRouter,
+  Link,
   NavLink,
   Navigate,
   Route,
@@ -10,7 +11,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { call } from "./api";
-import { WORKSPACE_COOKIE } from "./workspaceGone";
+import { WORKSPACE_COOKIE, workspaceFromCookie } from "./workspaceGone";
 import { WorkspaceGoneNotice } from "./components/WorkspaceGone";
 import { crumbsFor, navGroups } from "./routes";
 import { Crumbs } from "./components/Links";
@@ -55,6 +56,17 @@ import { roleLabel, roleName } from "./roles";
 import Settings from "./pages/Settings";
 import type { Role } from "./types";
 import { fmtDate } from "./components/format";
+import Assumptions from "./pages/Assumptions";
+import Glossary from "./pages/Glossary";
+import FrontDoor from "./pages/FrontDoor";
+import Trail from "./pages/Trail";
+import Brief from "./pages/Brief";
+import { Term } from "./components/Term";
+import { GuideContext } from "./guideContext";
+import { useHashScroll } from "./useHashScroll";
+import { StartHere } from "./components/StartHere";
+import { GUIDE_KEY, SRE_STEPS, currentStep, guideHidden, useGuide } from "./startHere";
+import { CONSOLE_LANDING_LINE, SRE_GUIDE_HEADING, SRE_GUIDE_PAYOFF, SRE_PERSONA } from "./copy";
 
 export const avatars: Record<Role, string> = {
   sre,
@@ -91,20 +103,18 @@ function Banner() {
   );
 }
 
-const workspaceFromCookie = () =>
-  document.cookie
-    .split("; ")
-    .find((c) => c.startsWith(`${WORKSPACE_COOKIE}=`))
-    ?.split("=")[1];
-
 function Landing() {
   const navigate = useNavigate();
+  const { search } = useLocation();
   const action = useAction();
   const [retention, setRetention] = useState<{ idleDays: number; ephemeral: boolean } | null>(null);
   const existing = workspaceFromCookie();
   useEffect(() => {
-    if (existing) navigate(`/w/${existing}`, { replace: true });
-  }, [existing, navigate]);
+    guideHidden(localArea(), GUIDE_KEY, search); // guide=1 brings a dismissed strip back
+  }, [search]);
+  useEffect(() => {
+    if (existing) navigate(`/w/${existing}${search}`, { replace: true });
+  }, [existing, navigate, search]);
   useEffect(() => {
     loadMeta().then(
       (m) => setRetention({ idleDays: m.idleDays, ephemeral: m.ephemeral }),
@@ -114,26 +124,42 @@ function Landing() {
   const start = () =>
     action.run(async () => {
       const r = await call<{ id: string }>("POST", "/api/workspaces");
-      navigate(`/w/${r.id}`);
+      navigate(`/w/${r.id}${search}`);
     });
   return (
     <>
       <Banner />
       <div className="landing">
         <h1>Grid Reliability Console</h1>
-        <p className="muted">
-          A work sample: STPA-grounded reliability testing for a fictional grid-interactive data center
-          developer, Fenmoor Compute.
+        <p>{CONSOLE_LANDING_LINE}</p>
+        <p className="small">
+          <Link to="/brief">Internal product brief</Link> · <Link to="/trail">Decision trail</Link> ·{" "}
+          <Link to="/assumptions">Assumptions</Link>
         </p>
-        <p>It traces one chain from hazard to evidence:</p>
+        <p className="muted">
+          A work sample: reliability testing grounded in a systematic safety analysis for a fictional
+          grid-interactive data center developer, Fenmoor Compute.
+        </p>
+        <p>
+          It traces one chain from <Term id="hazard" /> to evidence:
+        </p>
         <ol className="small">
-          <li>control structure → unsafe control action → loss scenario</li>
-          <li>→ human-confirmed tier (software chaos, GameDay, simulation-only)</li>
-          <li>→ chaos-twin experiment → temporal assertion result → design change → evidence</li>
+          <li>
+            control structure → <Term id="uca" /> → <Term id="ls" />
+          </li>
+          <li>
+            → human-confirmed <Term id="tier" /> (software chaos, <Term id="gameday" />, simulation-only)
+          </li>
+          <li>
+            → experiment in the <Term id="twin" /> → assertion result → design change → evidence
+          </li>
         </ol>
         <p>
           Your workspace is your own copy of the seed. Edit anything, break it, and reset it. Nothing is
           created until you press the button.
+        </p>
+        <p>
+          Switching persona changes <Term id="signoff" />.
         </p>
         <p className="small">
           On the hosted site, anyone with your workspace link can open it, so type only made-up data.
@@ -144,7 +170,7 @@ function Landing() {
           {(Object.entries(avatars) as [Role, string][]).map(([role, src]) => (
             <figure key={role}>
               <img src={src} alt="" width={56} height={56} />
-              <figcaption>{roleLabel[role]}</figcaption>
+              <figcaption>{role === "sre" ? `${SRE_PERSONA}, SRE` : roleLabel[role]}</figcaption>
             </figure>
           ))}
         </div>
@@ -295,7 +321,14 @@ function useTopbarHeight() {
 function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
   const { state, base, derived, ws, meta, lastChange } = useWorkspace();
   useTopbarHeight();
+  useHashScroll();
   const page = usePageLabel();
+  const { pathname, hash, search } = useLocation();
+  const guide = useGuide(GUIDE_KEY, search);
+  const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+  const step = currentStep(SRE_STEPS, rest, hash);
+  const restoreRef = useRef<HTMLButtonElement>(null);
+  const [restored, setRestored] = useState(false);
   return (
     <>
       <a className="skip" href="#main">
@@ -326,6 +359,19 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
         >
           {theme === "dark" ? "Light" : "Dark"}
         </button>
+        {guide.hidden && (
+          <button
+            type="button"
+            className="linklike"
+            ref={restoreRef}
+            onClick={() => {
+              guide.show();
+              setRestored(true);
+            }}
+          >
+            Start here
+          </button>
+        )}
         <PersonaPicker />
       </header>
       <ExpiryNotice />
@@ -349,32 +395,49 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
           ))}
         </nav>
         <main id="main" tabIndex={-1}>
-          <SectionCrumbs />
-          <Routes>
-            <Route index element={<Dashboard />} />
-            <Route path="reliability" element={<ReliabilityDashboard />} />
-            <Route path="control-structure" element={<ControlStructure />} />
-            <Route path="ucas" element={<UCAs />} />
-            <Route path="ucas/:id" element={<UCADetail />} />
-            <Route path="experiments" element={<Experiments />} />
-            <Route path="experiments/:id" element={<ExperimentDetail />} />
-            <Route path="faults" element={<Faults />} />
-            <Route path="assertions" element={<Assertions />} />
-            <Route path="gamedays" element={<GameDays />} />
-            <Route path="gamedays/:id" element={<GameDayDetail />} />
-            <Route path="traceability" element={<Traceability />} />
-            <Route path="slos" element={<SLOs />} />
-            <Route path="incidents" element={<Incidents />} />
-            <Route path="incidents/:id" element={<IncidentDetail />} />
-            <Route path="commissioning" element={<Commissioning />} />
-            <Route path="evidence" element={<Evidence />} />
-            <Route path="deploy-safety" element={<DeploySafety />} />
-            <Route path="design-of-record" element={<DesignOfRecord />} />
-            <Route path="audit" element={<Audit />} />
-            <Route path="method" element={<Method />} />
-            <Route path="settings" element={<Settings />} />
-            <Route path="*" element={<p>Unknown page.</p>} />
-          </Routes>
+          <GuideContext.Provider value={{ hidden: guide.hidden }}>
+            <StartHere
+              steps={SRE_STEPS}
+              heading={SRE_GUIDE_HEADING}
+              payoff={SRE_GUIDE_PAYOFF}
+              hidden={guide.hidden}
+              onHide={() => {
+                guide.hide();
+                requestAnimationFrame(() => restoreRef.current?.focus());
+              }}
+              current={step}
+              base={base}
+              autoFocus={restored}
+            />
+            <SectionCrumbs />
+            <Routes>
+              <Route index element={<Dashboard />} />
+              <Route path="reliability" element={<ReliabilityDashboard />} />
+              <Route path="control-structure" element={<ControlStructure />} />
+              <Route path="ucas" element={<UCAs />} />
+              <Route path="ucas/:id" element={<UCADetail />} />
+              <Route path="experiments" element={<Experiments />} />
+              <Route path="experiments/:id" element={<ExperimentDetail />} />
+              <Route path="faults" element={<Faults />} />
+              <Route path="assertions" element={<Assertions />} />
+              <Route path="gamedays" element={<GameDays />} />
+              <Route path="gamedays/:id" element={<GameDayDetail />} />
+              <Route path="traceability" element={<Traceability />} />
+              <Route path="slos" element={<SLOs />} />
+              <Route path="incidents" element={<Incidents />} />
+              <Route path="incidents/:id" element={<IncidentDetail />} />
+              <Route path="commissioning" element={<Commissioning />} />
+              <Route path="evidence" element={<Evidence />} />
+              <Route path="deploy-safety" element={<DeploySafety />} />
+              <Route path="design-of-record" element={<DesignOfRecord />} />
+              <Route path="audit" element={<Audit />} />
+              <Route path="method" element={<Method />} />
+              <Route path="settings" element={<Settings />} />
+              <Route path="glossary" element={<Glossary />} />
+              <Route path="assumptions" element={<Assumptions />} />
+              <Route path="*" element={<p>Unknown page.</p>} />
+            </Routes>
+          </GuideContext.Provider>
         </main>
       </div>
       {meta.askme && <AskMe ws={ws} page={page} />}
@@ -386,7 +449,7 @@ function Shell({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void
 function BareWorkspace() {
   const { ws, "*": rest } = useParams();
   const loc = useLocation();
-  if (!ws) return <Navigate replace to="/" />;
+  if (!ws) return <Navigate replace to="/console" />;
   return (
     <Navigate
       replace
@@ -395,7 +458,34 @@ function BareWorkspace() {
   );
 }
 
-function WorkspaceUnavailable({ err }: { err: string | null }) {
+function InfoPage({ children, back = true }: { children: ReactNode; back?: boolean }) {
+  useHashScroll();
+  return (
+    <>
+      <Banner />
+      <main id="main" tabIndex={-1} className="landing">
+        {back && (
+          <p>
+            <Link to="/">Back to the start</Link>
+          </p>
+        )}
+        {children}
+      </main>
+    </>
+  );
+}
+
+function WorkspaceUnavailable({ err, gone, ws }: { err: string | null; gone: boolean; ws: string }) {
+  const navigate = useNavigate();
+  const { search } = useLocation();
+  // A stale cookie names a workspace the server no longer has: forget it and show the landing.
+  const stale = gone && workspaceFromCookie() === ws;
+  useEffect(() => {
+    if (!stale) return;
+    document.cookie = `${WORKSPACE_COOKIE}=; Max-Age=0; path=/`;
+    navigate(`/console${search}`, { replace: true });
+  }, [stale, navigate, search]);
+  if (stale) return null;
   return (
     <>
       <Banner />
@@ -406,7 +496,7 @@ function WorkspaceUnavailable({ err }: { err: string | null }) {
             <p>{err}</p>
             <p>
               <a
-                href="/"
+                href="/console"
                 onClick={() => {
                   document.cookie = `${WORKSPACE_COOKIE}=; Max-Age=0; path=/`;
                 }}
@@ -437,13 +527,13 @@ function WorkspaceRoute({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme
     },
     [navigate, loc],
   );
-  if (!ws || !persona) return <Navigate replace to="/" />;
+  if (!ws || !persona) return <Navigate replace to="/console" />;
   return (
     <WorkspaceProvider
       ws={ws}
       personaId={persona}
       go={go}
-      fallback={(err) => <WorkspaceUnavailable err={err} />}
+      fallback={(err, gone) => <WorkspaceUnavailable err={err} gone={gone} ws={ws} />}
     >
       <Shell theme={theme} setTheme={setTheme} />
     </WorkspaceProvider>
@@ -455,7 +545,47 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Landing />} />
+        <Route
+          path="/"
+          element={
+            <InfoPage back={false}>
+              <FrontDoor />
+            </InfoPage>
+          }
+        />
+        <Route path="/console" element={<Landing />} />
+        <Route
+          path="/trail"
+          element={
+            <InfoPage>
+              <Trail />
+            </InfoPage>
+          }
+        />
+        <Route
+          path="/brief"
+          element={
+            <InfoPage>
+              <Brief />
+            </InfoPage>
+          }
+        />
+        <Route
+          path="/glossary"
+          element={
+            <InfoPage>
+              <Glossary />
+            </InfoPage>
+          }
+        />
+        <Route
+          path="/assumptions"
+          element={
+            <InfoPage>
+              <Assumptions />
+            </InfoPage>
+          }
+        />
         <Route path="/w/:ws/as/:persona/*" element={<WorkspaceRoute theme={theme} setTheme={setTheme} />} />
         <Route path="/w/:ws/*" element={<BareWorkspace />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -263,7 +263,7 @@ export default function Settings() {
                   label="Delete workspace"
                   onClick={() =>
                     call("DELETE", `/api/w/${ws}`).then(() => {
-                      window.location.assign("/");
+                      window.location.assign("/console");
                     })
                   }
                 />

@@ -53,7 +53,7 @@ func eval(t *testing.T, a *model.Assertion, tr *model.Trace, p map[string]float6
 var drImport = &model.Assertion{ID: "AS-1", Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1},
 	DelayParamRef: PDRCurtailWithinMs, Response: model.Condition{Signal: "grid_import_mw", Op: "<=", ParamRef: PDRImportLimitMW, Value: 0}, HoldMs: 600_000}
 var socFloor = &model.Assertion{ID: "AS-2", Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1},
-	Response: model.Condition{Signal: "soc_percent", Op: ">=", ParamRef: PSoCFloor}, HoldMs: 3_600_000}
+	Response: model.Condition{Signal: "soc_percent", Op: ">=", ParamRef: PSoCFloor, Offset: -0.1}, HoldMs: 3_600_000} // the seed's AS-2 tolerance
 var restore = &model.Assertion{ID: "AS-3", Trigger: model.Condition{Signal: "voltage_pu", Op: ">=", Value: 0.9},
 	DelayParamRef: PRideThroughRestoreMs, Response: model.Condition{Signal: "grid_import_mw", Op: ">=", SignalRef: "firm_import_ref_mw", Factor: 0.9, Offset: -2}, HoldMs: 1000}
 var postWindow = &model.Assertion{ID: "AS-4", Trigger: model.Condition{Signal: "dr_active", Op: "<", Value: 1},

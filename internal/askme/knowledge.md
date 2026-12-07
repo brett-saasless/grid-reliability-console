@@ -54,7 +54,7 @@ Every workspace starts with seven fictional personas, one per role. Names are ch
 
 Requirements: Go 1.26 and Node 24.
 
-Press **Start my workspace** on the landing page. Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
+The front door at `/` introduces both apps. Press **Start my workspace** on the console landing page (`/console`). Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
 
 ### Hosted on Cloud Run (the live demo)
 
@@ -550,7 +550,7 @@ React/TypeScript frontend (R51): a route-based shell, graph views for the contro
 
 ## UX flows
 
-**Start a workspace.** A first-time visitor sees the landing screen: a short explanation of the fictional seed and the hazard-to-evidence chain, and one "start my workspace" button. Nothing is created until that button is pressed, so an unfurl bot opening the link creates nothing. Pressing it seeds a workspace, opens as the SRE persona, and lands on the dashboard. States: empty (first visit, no workspace cookie), loading (seeding, under a couple of seconds), error (seed failed to load, with a retry), success (dashboard with scorecards). Edge case: a returning visitor with a workspace cookie skips straight to the dashboard; a workspace past its 30-day idle limit shows an expiry notice instead.
+**Start a workspace.** A first-time visitor sees the landing screen: a short explanation of the fictional seed and the hazard-to-evidence chain, and one "start my workspace" button. Nothing is created until that button is pressed, so an unfurl bot opening the link creates nothing. Pressing it seeds a workspace, opens as the SRE persona, and lands on the dashboard. States: empty (first visit, no workspace cookie), loading (seeding, under a couple of seconds), error (seed failed to load, with a retry), success (dashboard with scorecards). Edge case: a returning visitor with a workspace cookie skips straight to the dashboard (`/` is the front door above both apps and `/console` is this landing screen, so the cookie redirect happens at `/console`); a workspace past its 30-day idle limit shows an expiry notice instead.
 
 **Switch persona.** The persona picker in the top bar lists the fixed-role personas (SRE, infra, controls/EE, service team, compliance, leadership, product) and any the evaluator added, each with its avatar, name and role. Picking one switches edit rights immediately: the UI hides controls that role cannot use, and the active name and role show beside the avatar. Edge cases: adding a persona, or changing its role, writes an audit entry; the app names every persona with a fictional first name that starts with its role's first letter, so no name is ever typed (D2); a persona who cannot do an action (confirming a BESS-touching tier as infra, say) never sees its control, and only an API or import attempt at that action is refused, with the rule ID and the role that would allow it.
 
@@ -1402,7 +1402,7 @@ The Product role is the data center product manager: it owns the plant from cust
 | ID | Assertion | Hazards |
 |---|---|---|
 | AS-1 | Flexibility request: grid import at or under the limit within 60 s, held 10 min | H-1 |
-| AS-2 | Flexibility request: SoC stays at or above the reserve floor for 2 h | H-2 |
+| AS-2 | Flexibility request: SoC at or above the reserve floor (−0.1 point tolerance) for the whole event, up to 4 h | H-2 |
 | AS-3 | Disturbance: import back to ≥ 90 % of pre-dip (−2 MW tolerance) within 100 ms of clearance, held 1 s | H-3 |
 | AS-4 | Window close: BESS discharge ≤ 0.5 MW within 5 s, held 10 min | H-4 |
 | AS-5 | Flexibility request: no reverse flow below −2 MW after curtailment, held 10 min | H-4 |
@@ -1416,13 +1416,13 @@ The Product role is the data center product manager: it owns the plant from cust
 
 | ID | Experiment | UCAs | Loss scenarios | Faults | Assertions |
 |---|---|---|---|---|---|
-| EXP-1 | Stale SoC telemetry during a 2 h flexibility request | UCA-5 | LS-7 | F-6 | AS-2, AS-1 |
+| EXP-1 | Stale SoC telemetry while server caps are ignored, request swept 2–4 h | UCA-5 | LS-7 | F-6, F-18 | AS-2, AS-1 |
 | EXP-2 | Setpoint delivered after the request window closed | UCA-3 | LS-4 | F-3 | AS-4 |
 | EXP-3 | Canonical 0.5 pu, 150 ms dip during a flexibility request | UCA-7 | LS-11 | F-11 | AS-3, AS-1 |
 | EXP-4 | Cooling loss with the BMS trip suppressed (simulation-only) | UCA-9 | LS-13 | F-13, F-14 | AS-6 |
 | EXP-5 | Dropped NATS acks at request start | UCA-4 | LS-5 | F-5 | AS-5, AS-1 |
 | EXP-6 | authn outage at request start | UCA-1 | LS-2 | F-12 | AS-1 |
-| EXP-7 | Frozen SoC telemetry, request duration swept 2–4 h | UCA-5 | LS-8 | F-7 | AS-2 |
+| EXP-7 | Frozen SoC telemetry while server caps are ignored, request swept 2–4 h | UCA-5 | LS-8 | F-7, F-18 | AS-2 |
 | EXP-8 | Cooling loss with a working BMS trip | UCA-9 | LS-15 | F-13 | AS-6 |
 | EXP-9 | api-gateway rollout at request start | UCA-10 | LS-14 | F-15 | AS-1 |
 | EXP-10 | 4 h flexibility request: battery, then cooling, then server caps | UCA-11, UCA-12 | LS-16, LS-18 |  | AS-9, AS-10, AS-1, AS-2 |
@@ -1550,6 +1550,7 @@ Every constant Plant Desk's engine uses, its value, and where it comes from (gen
 - OPPORTUNISTIC_AVAIL_PCT: assumption — Capacity beyond the SLA, sold from spare capacity off the design-day peak; a published tier description puts its availability at about 95–99% of the year.
 - PEAK_TRIM_SHARE: 0.5 share — assumption — Share of the non-IT load (PUE above 1) the battery carries through the peak, so the feed backs more firm IT. A published example (about 18 MW more compute on a 70 MW building) also counts flexible and opportunistic capacity, so this figure is lower on purpose.
 - PEAK_TRIM_HOURS: 4 hours — assumption — Hours the battery carries that non-IT load at the peak; the energy above the backup reserve, divided by these hours, caps the trim.
+- REQUEST_RESPONSE_S: sourced — Public reporting: up to full curtailment within one minute of a utility signal (70 MW platform, national-lab emulation) (2025)  — unverified
 - LARGE_LOAD_TARIFF: assumption — Fictional large-load tariff at Corran Flats: Tessel River Large Load Service (fictional) applies above 20 MW IT, commits the customer to 80% minimum demand for 10 years, and connects flexible load 9 months sooner than the standard grid wait. All five values are assumed, not read from a real tariff.
 - TARIFF_FLEX_MIN_PCT: 25 percent — assumption — Flexible share of a request's IT load (percent) at which the tariff's shorter wait applies; assumed.
 - SITE_PROFILE: assumption — Site interconnect, grid wait, policy, water stress, opposition and tax regime come from the fictional plant snapshot.
@@ -1649,6 +1650,7 @@ Every source file, with its first comment line where it has one.
 - internal/refusal/refusal.go: Package refusal defines the typed error every refused edit carries: the rule
 - internal/seedgen/doc.go: Package seedgen builds the versioned seed fixture, fixtures/seed/seed.v1.json.
 - internal/seedgen/seed.go: Epoch of the seed's fictional history: 2026-10-12 01:00 PST.
+- internal/seedgen/sharedfacts.go: SharedFact is one number or name both apps use. The file built from these is
 - internal/seedgen/traces.go: fullLoad: PCS stepped from 0 to setpointMW at atMs, ramping at rampMWPerS
 - internal/sim/params.go: Design-of-record parameter keys, as defined in specs/params.cue.
 - internal/sim/sim.go: Package sim is the chaos-twin simulator of a fictional campus building:
@@ -1702,12 +1704,16 @@ Every source file, with its first comment line where it has one.
 - pm/src/components/Loading.tsx
 - pm/src/components/MWBar.tsx
 - pm/src/components/SpecView.tsx
+- pm/src/components/StartHere.tsx
+- pm/src/components/Term.tsx
 - pm/src/components/specLines.ts
 - pm/src/data/PlantDataProvider.tsx
 - pm/src/data/UserStateProvider.tsx
 - pm/src/data/adapt.ts
 - pm/src/data/commercial.ts
 - pm/src/data/prospects.ts
+- pm/src/data/sharedFacts.gen.ts: Generated by make seed from testdata/shared-facts.v1.json; do not edit.
+- pm/src/data/sharedFacts.ts
 - pm/src/data/siteSummary.ts
 - pm/src/data/source.ts
 - pm/src/data/sreSnapshot.ts: Types for the subset of the console's `gridrc-workspace` export that Plant Desk reads.
@@ -1727,19 +1733,24 @@ Every source file, with its first comment line where it has one.
 - pm/src/engine/spec.ts: Load and density.
 - pm/src/export/requirementsDoc.ts: Both figures, as the spec view shows them: untrimmed, then with peak trimming.
 - pm/src/format.ts: Every date shown to users is in PST (UTC-8, year-round), labelled "PST".
+- pm/src/glossary.ts
+- pm/src/guideContext.ts
 - pm/src/labels.ts
 - pm/src/live/curtailmentScenario.ts: The minute the tank hands over to the cooling ramp starts at zero relief: still the ramp.
 - pm/src/live/flows.ts
 - pm/src/live/liveState.ts: The tank: sized at average load, as the dispatch engine sizes it.
 - pm/src/main.tsx
+- pm/src/pages/Assumptions.tsx
 - pm/src/pages/Building.tsx: three.js only loads when a WebGL context exists, so it never enters the main bundle.
-- pm/src/pages/ChangeRequest.tsx: The site's extra firm capacity from peak trimming, for the checkbox label.
+- pm/src/pages/ChangeRequest.tsx: A hash link does not scroll by itself in the router: bring the delta into view on arrival.
+- pm/src/pages/Glossary.tsx: A hash link does not scroll by itself in the router: bring the entry into view on arrival.
 - pm/src/pages/Portfolio.tsx: An open policy is a plain label; a tariff or pause is a risk (amber).
 - pm/src/pages/ProspectDetail.tsx
 - pm/src/pages/Prospects.tsx
 - pm/src/pages/Sources.tsx: The router does not scroll to a hash on its own.
 - pm/src/pages/TenantDetail.tsx
 - pm/src/pages/Tenants.tsx
+- pm/src/startHere.ts
 - pm/src/testing/bannedNames.ts: Test-only: the names Plant Desk must never show. Spelled backwards here so this file, and the
 - pm/src/testing/renderApp.tsx: Test-only: render routes inside the app's providers, with the seed plant and real localStorage.
 - pm/src/testing/seedPlant.ts: Test-only: the seed snapshot read from disk and adapted, plus a PlantDataSource stub.
@@ -1754,6 +1765,7 @@ Every source file, with its first comment line where it has one.
 - specs/specs.go: Package specs loads the CUE specs (parameters, entity schemas, SLO schema,
 - web/src/App.tsx: PersonaPicker is a disclosure: a button that shows or hides a list of persona buttons.
 - web/src/api.ts: ApiError carries a refusal (rule ID + fix) or a list of refused import rows.
+- web/src/brief.ts
 - web/src/commissioning.ts: Readiness rules for the plant and commissioning view. Kept apart from the
 - web/src/components/Actions.tsx: ActionButton runs one write on click and shows its refusal beside it.
 - web/src/components/AskMe.tsx: AskMe: a side panel that answers questions about this app and its code.
@@ -1766,19 +1778,27 @@ Every source file, with its first comment line where it has one.
 - web/src/components/Num.tsx: Num renders a number with its unit and, when given, a source tooltip.
 - web/src/components/PublicNote.tsx: PublicNote sits under every free-text field: a workspace link is public,
 - web/src/components/Refusal.tsx: toRefusal turns anything a write can reject with into a refusal to show.
+- web/src/components/StartHere.tsx
 - web/src/components/StartWorkspace.tsx: The reset statement a visitor must acknowledge on a server that keeps no
 - web/src/components/Status.tsx: Severity tones for chips and attention rows: crit = act now, warn = needs
+- web/src/components/Term.tsx
 - web/src/components/TraceUpload.tsx: TraceUpload imports a recorded trace: a GameDay recording, or with
+- web/src/components/TrailScreen.tsx
 - web/src/components/WorkspaceGone.tsx: WorkspaceGoneNotice appears under the header once any request finds the
 - web/src/components/format.ts: fmtDuration renders milliseconds the way people say them: 150 ms, 90 s,
 - web/src/copy.ts: Copy shared with Plant Desk's wording (pass 1 spec lines carried into pass 2).
+- web/src/glossary.ts
+- web/src/guideContext.ts
 - web/src/hooks/useAction.ts: useAction runs a write and captures its refusal for in-place display.
 - web/src/hooks/useAttention.ts: One attention item: what needs doing, as data; AttentionItem renders it.
 - web/src/hooks/useStoredTrace.ts: useStoredTrace loads a stored trace; it returns null until the trace
 - web/src/main.tsx
 - web/src/node-fs.d.ts: Minimal typing for the one Node call the seed-fixture test makes; the web
+- web/src/ownFixRun.ts
 - web/src/pages/Assertions.tsx
+- web/src/pages/Assumptions.tsx
 - web/src/pages/Audit.tsx
+- web/src/pages/Brief.tsx: Keeps the word GameDays and links it to its glossary entry.
 - web/src/pages/Commissioning.tsx: The plant-product view: is each building ready to energize, what stops it,
 - web/src/pages/ControlStructure.tsx: The selection lives in the URL hash, so a link can open on any node or path.
 - web/src/pages/Dashboard.tsx: Plain-language names for the scorecard; the precise definition stays in
@@ -1787,19 +1807,29 @@ Every source file, with its first comment line where it has one.
 - web/src/pages/Evidence.tsx
 - web/src/pages/Experiments.tsx: focusOf frames a run on what matters: the injected fault and the moment an
 - web/src/pages/Faults.tsx
+- web/src/pages/FrontDoor.tsx
 - web/src/pages/GameDays.tsx
+- web/src/pages/Glossary.tsx
 - web/src/pages/Incidents.tsx: Gaps are drawn as holes, never interpolated.
 - web/src/pages/SLOs.tsx
 - web/src/pages/Settings.tsx: Reset and delete first fetch the counts they will show in the dialog.
 - web/src/pages/Static.tsx
 - web/src/pages/Traceability.tsx: The hazard shown comes from the URL: #H-… names it, #LS-… names a loss
+- web/src/pages/Trail.tsx
 - web/src/pages/UCAs.tsx
+- web/src/plantDeskUrl.ts
 - web/src/plantMetrics.ts: Share of the nameplate feed each workload class draws on average.
 - web/src/roles.ts: roleName is the display name of a role, or the raw value for a role this
 - web/src/routes.ts: routeFor maps an entity ID to the page that shows it, by its prefix.
 - web/src/selectors.ts: Small read-only views over the workspace state, shared by several pages.
+- web/src/sharedFacts.gen.ts: Generated by make seed from testdata/shared-facts.v1.json; do not edit.
+- web/src/sharedFacts.ts
+- web/src/startHere.ts: storage blocked: the state change still applies for this page
 - web/src/store.tsx: asOf is the plan's "today": the scenario date when the workspace has one.
+- web/src/testing/bannedNames.ts: Test-only: the names the console must never show. Spelled backwards here so this file, and the
+- web/src/trail.ts
 - web/src/types.ts: Types mirror internal/model (Go). Field names carry units.
+- web/src/useHashScroll.ts: useHashScroll scrolls to the element a URL hash names and focuses it. Page
 - web/src/vite-env.d.ts: / <reference types="vite/client" />
 - web/src/workspaceGone.ts: A workspace can disappear while its page is open: a demo server that
 </document>

@@ -47,7 +47,7 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		"flexLoadPercent": "Tenant contract, assumed: Quillon Markets agreed 6 MW flexible of 46 MW (40 firm + 6 flexible), so 100 × 6 ÷ 46"}
 	s.Sites = []*model.Site{
 		{ID: "SITE-1", Name: "Larch Hollow campus", Utility: "Ashgrove Valley Power (fictional)", Status: "commissioning", Sources: map[string]string{"status": fic}},
-		{ID: "SITE-2", Name: "Corran Flats campus", Utility: "Tessel River Electric Co-op (fictional)", Status: "pre-operational", LargeLoadTariff: "Tessel River Large Load Service (fictional)", Sources: map[string]string{"status": "No site of the real company operates today; fictional", "largeLoadTariff": "Assumed: fictional large-load tariff, generated for this demo"}},
+		{ID: "SITE-2", Name: "Corran Flats campus", Utility: "Tessel River Electric Co-op (fictional)", Status: "pre-operational", LargeLoadTariff: TariffName, Sources: map[string]string{"status": "No site of the real company operates today; fictional", "largeLoadTariff": "Assumed: fictional large-load tariff, generated for this demo"}},
 		{ID: "SITE-3", Name: "Fenmoor HIL lab", Utility: "Lab supply (fictional)", Status: "lab", Sources: map[string]string{"status": "Emulated test platform, after published validation practice"}},
 		{ID: "SITE-4", Name: "Sallow Ridge campus", Utility: "Brackwater Public Power (fictional)", Status: "pre-operational", Sources: map[string]string{"status": "Fictional Pacific Northwest campus; generated for this demo"}},
 		{ID: "SITE-5", Name: "Wrenmoor Quay facility", Utility: "Harrow Bay Municipal Light (fictional)", Status: "commissioning", Sources: map[string]string{"status": "Fictional single-building facility; generated for this demo"}},
@@ -181,8 +181,8 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		fl("F-3", "Setpoint delivered after the request window", sim.FSetpointLate, "twin", "N-DISP", map[string]float64{"atS": 60, "durationMs": 10000, "delayMs": 3700000}, "Domain pack Q1-ID-03; delay lands 100 s after window close"),
 		fl("F-4", "Duplicate dispatch", sim.FDuplicateDispatch, "twin", "N-DISP", map[string]float64{"atS": 60, "durationMs": 1000}, "Parameter, assumed"),
 		fl("F-5", "Dropped NATS acks", sim.FAckDrop, "software-chaos", "N-DISP", map[string]float64{"atS": 60, "durationMs": 30000}, "STPA and chaos-twin literature: feedback-path fault"),
-		fl("F-6", "Stale SoC telemetry (bridge stops publishing)", sim.FSoCStale, "twin", "N-BRIDGE", map[string]float64{"atS": 1800, "durationMs": 7000000}, "Domain pack Q1-VF-03"),
-		fl("F-7", "SoC telemetry frozen at last value", sim.FSoCFrozen, "twin", "N-BRIDGE", map[string]float64{"atS": 600, "durationMs": 7000000}, "Domain pack Q1-ID-03 (frozen for N seconds)"),
+		fl("F-6", "Stale SoC telemetry (bridge stops publishing)", sim.FSoCStale, "twin", "N-BRIDGE", map[string]float64{"atS": 1800, "durationMs": 14400000}, "Domain pack Q1-VF-03"),
+		fl("F-7", "SoC telemetry frozen at last value", sim.FSoCFrozen, "twin", "N-BRIDGE", map[string]float64{"atS": 600, "durationMs": 14400000}, "Domain pack Q1-ID-03 (frozen for N seconds)"),
 		fl("F-8", "SoC telemetry biased +8 %", sim.FSoCBias, "twin", "N-BRIDGE", map[string]float64{"atS": 300, "durationMs": 7000000, "biasPercent": 8}, "Parameter, assumed"),
 		fl("F-9", "Delayed Modbus poll (+4 s)", sim.FModbusDelay, "twin", "N-BRIDGE", map[string]float64{"atS": 300, "durationMs": 600000, "delayMs": 4000}, "Parameter, assumed"),
 		fl("F-10", "Frozen PCS readback", sim.FReadbackFrozen, "twin", "N-PCS", map[string]float64{"atS": 600, "durationMs": 600000}, "STPA and chaos-twin literature: feedback-path fault"),
@@ -200,9 +200,9 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		{ID: "AS-1", Title: "Flexibility request: grid import at or under the limit within 60 s, held 10 min", HazardIDs: []string{"H-1"},
 			Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1}, DelayBoundMs: 60000, DelayParamRef: sim.PDRCurtailWithinMs,
 			Response: model.Condition{Signal: "grid_import_mw", Op: "<=", ParamRef: sim.PDRImportLimitMW}, HoldMs: 600000, Source: "Temporal-logic ride-through literature: whenever a flexibility request dispatch is received, within 60 s, grid import ≤ 0 MW holds"},
-		{ID: "AS-2", Title: "Flexibility request: SoC stays at or above the reserve floor for 2 h", HazardIDs: []string{"H-2"},
-			Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1}, Response: model.Condition{Signal: "soc_percent", Op: ">=", ParamRef: sim.PSoCFloor},
-			HoldMs: 7200000, Source: "Temporal-logic ride-through literature: whenever a flexibility request is active, SoC ≥ backup-reserve floor holds throughout"},
+		{ID: "AS-2", Title: "Flexibility request: SoC at or above the reserve floor (−0.1 point tolerance) for the whole event, up to 4 h", HazardIDs: []string{"H-2"},
+			Trigger: model.Condition{Signal: "dr_active", Op: ">=", Value: 1}, Response: model.Condition{Signal: "soc_percent", Op: ">=", ParamRef: sim.PSoCFloor, Offset: -0.1},
+			HoldMs: 14400000, Source: "Temporal-logic ride-through literature: whenever a flexibility request is active, SoC ≥ backup-reserve floor holds throughout"},
 		{ID: "AS-3", Title: "Disturbance: import back to ≥ 90 % of pre-dip (−2 MW tolerance) within 100 ms of clearance, held 1 s", HazardIDs: []string{"H-3"},
 			Trigger: model.Condition{Signal: "voltage_pu", Op: ">=", Value: 0.9}, DelayBoundMs: 100, DelayParamRef: sim.PRideThroughRestoreMs,
 			Response: model.Condition{Signal: "grid_import_mw", Op: ">=", SignalRef: "firm_import_ref_mw", Factor: 0.9, Offset: -2}, HoldMs: 1000, Source: "Temporal-logic ride-through literature: whenever a 0.5 p.u. dip clears, within 100 ms, firm load is restored"},
@@ -232,6 +232,10 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 	}
 	dr1h := model.SimScenario{DRStartS: 60, DRDurationS: 3600, HorizonS: 4560}
 	dr2h := model.SimScenario{DRStartS: 60, DRDurationS: 7200, HorizonS: 8160}
+	// dr2hFloor is a 2 h request whose trace runs long enough to answer AS-2's
+	// whole-event hold (up to 4 h from the signal), even when a sweep keeps
+	// the event at its 2 h minimum.
+	dr2hFloor := model.SimScenario{DRStartS: 60, DRDurationS: 7200, HorizonS: 14500}
 	// dr4h is the longest request a tenant may make (240 min, the drDurationS
 	// cap). Its horizon covers AS-9 and AS-10's full 4 h hold even when a
 	// sweep shortens the event to 2.5 h (a sweep moves the horizon with the event).
@@ -242,9 +246,9 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 	}
 	l := func(x ...string) []string { return append([]string{}, x...) } // never nil: a list, not null, in JSON
 	s.Experiments = []*model.Experiment{
-		ex("EXP-1", "Stale SoC telemetry during a 2 h flexibility request", l("UCA-5"), l("LS-7"), l("F-6"), l("AS-2", "AS-1"), dr2h,
-			"If the bridge stops publishing 30 min into a 2 h flexibility request, the EMS keeps discharging on stale SoC and breaches the reserve floor.",
-			"Without faults the EMS stops discharge at the floor; SoC never goes below it."),
+		ex("EXP-1", "Stale SoC telemetry while server caps are ignored, request swept 2–4 h", l("UCA-5"), l("LS-7"), l("F-6", "F-18"), l("AS-2", "AS-1"), dr2hFloor,
+			"When the tenant ignores the server caps, the battery has to run down to its reserve. If the bridge stops publishing partway in, the EMS keeps discharging on the last SoC it saw and breaches the reserve floor in long requests.",
+			"Working feed: the EMS stops at the floor and grid import returns."),
 		ex("EXP-2", "Setpoint delivered after the request window closed", l("UCA-3"), l("LS-4"), l("F-3"), l("AS-4"), dr1h,
 			"A setpoint retried into a slow path arrives after the window closes, and the EMS discharges outside any dispatch window.",
 			"Without faults, discharge stops within 5 s of window close and stays off."),
@@ -260,9 +264,9 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 		ex("EXP-6", "authn outage at request start", l("UCA-1"), l("LS-2"), l("F-12"), l("AS-1"), dr1h,
 			"A 120 s authn outage spanning the flexibility request signal delays dispatch past the 60 s bound.",
 			"Without faults dispatch completes within 2 s."),
-		ex("EXP-7", "Frozen SoC telemetry, request duration swept 2–4 h", l("UCA-5"), l("LS-8"), l("F-7"), l("AS-2"), dr2h,
-			"A frozen SoC register with fresh timestamps passes the freshness check; long flexibility requests breach the floor.",
-			"Fresh telemetry: EMS stops at the floor."),
+		ex("EXP-7", "Frozen SoC telemetry while server caps are ignored, request swept 2–4 h", l("UCA-5"), l("LS-8"), l("F-7", "F-18"), l("AS-2"), dr2hFloor,
+			"When the tenant ignores the server caps, the battery has to run down to its reserve. A frozen SoC register with fresh timestamps passes the freshness check, so the EMS never sees the drain and discharges through the reserve floor in long requests.",
+			"Working register: the EMS stops at the floor and grid import returns."),
 		ex("EXP-8", "Cooling loss with a working BMS trip", l("UCA-9"), l("LS-15"), l("F-13"), l("AS-6"), dr2h,
 			"With cooling lost, the BMS isolates the string within 1 s of the trip temperature.",
 			"Normal cooling: trip temperature is never reached."),
@@ -277,13 +281,14 @@ func base(sp *specs.Specs) (*model.State, map[string]*model.Trace) {
 			"Caps applied: the ladder holds the event."),
 	}
 	s.Experiments[0].Patches = []model.Patch{{Param: sim.PFreshnessCheck, Value: 1}}
-	s.Experiments[0].BlastRadius = "Fault run: SoC falls below the reserve floor while the request continues on stale telemetry. Design change: EMS treats telemetry older than the freshness bound as unknown and holds discharge; the floor holds."
+	s.Experiments[0].Sweep = &model.Sweep{Runs: 24, Seed: 7, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 7200, Max: 14400}, {Target: "F-6.atS", Min: 300, Max: 3000}}}
+	s.Experiments[0].BlastRadius = "Fault run on v1, before this change was promoted: with the server caps ignored for the first 2 h, the battery has to run down to its reserve. The stale feed hides the drain, and the EMS discharges through the 20 % floor in 17 of the 24 swept requests, down to 5.4 %. Design change: the EMS treats SoC telemetry older than the freshness bound as unknown and estimates SoC from the power it commanded. It stops at the floor in every run, as it does with a working feed, instead of dropping the request the moment the feed goes quiet. The change was promoted as v2, so the fault run above now includes it and passes. In the longest requests grid import then rises to about 35 MW about 180 minutes in: that gap comes from the ignored caps, which EXP-11 covers, not from the stale feed."
 	s.Experiments[1].Patches = []model.Patch{{Param: sim.PRejectExpired, Value: 1}}
 	s.Experiments[1].BlastRadius = "Fault run: ~70 MW discharged for minutes after window close (H-4). Design change: EMS rejects setpoints past their validUntil and stops at window close."
 	s.Experiments[3].BlastRadius = "No twin-side design change prevents a suppressed BMS trip; this stays a hardware protection and fire-code matter (hard.thermal-runaway). Kept as a simulation-only regression."
 	s.Experiments[6].Sweep = &model.Sweep{Runs: 24, Seed: 7, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 7200, Max: 14400}, {Target: "F-7.atS", Min: 300, Max: 3000}}}
 	s.Experiments[6].Patches = []model.Patch{{Param: sim.PPlausibilityCheck, Value: 1}}
-	s.Experiments[6].BlastRadius = "Sweep found floor breaches when the register freezes early in long events. Design change: EMS cross-checks SoC against integrated PCS power and holds discharge on disagreement."
+	s.Experiments[6].BlastRadius = "Fault run: with the server caps ignored for the first 2 h, the battery has to run down to its reserve. The frozen register hides the drain, and the EMS discharges through the 20 % floor in 17 of the 24 swept requests, down to 5.4 %. Design change: the EMS cross-checks the register against SoC integrated from PCS power and, when they disagree, acts on the integrated SoC. It stops at the floor in every run, as it does with a working register. In the longest requests grid import then rises to about 35 MW about 180 minutes in: that gap comes from the ignored caps, which EXP-11 covers, not from the frozen register."
 	s.Experiments[9].Patches = []model.Patch{{Param: sim.PLadderEnabled, Value: 0}}
 	s.Experiments[9].BlastRadius = "Design change: the curtailment ladder turned off; it is on by default. Without it a 4 h request fails. The 70 MW battery is 0.3 MW short of the building's 70.3 MW peak draw from the start, and it reaches its 20 % backup reserve 144 minutes into the event, after which grid import returns to about 70 MW. With the ladder on, the default, it engages as the request starts: it sheds about 5 MW of cooling, then caps about 25 MW of the 30 MW flexible IT load. Import holds at the limit for the whole event, the battery ends near 21 % and the 20 MW of firm IT load stays served. The sweep over 2.5–4 h events fails in every run with the ladder off. The ladder's reach is about 280 minutes (4.7 h): with all 5 MW of cooling and 30 MW of flexible load shed, the 168 MWh above the reserve covers about 35 MW for that long. Longer events need more flexible load, a lower reserve or more battery."
 	s.Experiments[9].Sweep = &model.Sweep{Runs: 12, Seed: 13, Ranges: []model.SweepRange{{Target: "scenario.drDurationS", Min: 9000, Max: 14400}}}

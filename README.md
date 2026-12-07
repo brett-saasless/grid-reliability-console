@@ -48,7 +48,7 @@ Every workspace starts with seven fictional personas, one per role. Names are ch
 
 Requirements: Go 1.26 and Node 24.
 
-Press **Start my workspace** on the landing page. Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
+The front door at `/` introduces both apps. Press **Start my workspace** on the console landing page (`/console`). Opening a link never creates a workspace. Each workspace is a private SQLite copy of the seed at an unguessable `/w/<id>` link. The URL also carries the persona you are acting as (`/w/<id>/as/<persona>/…`), so a link opens the same view for whoever you send it to. Switch personas from the top bar; sign-in is mocked and needs no password.
 
 ### Hosted on Cloud Run (the live demo)
 

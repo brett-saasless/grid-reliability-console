@@ -1129,3 +1129,174 @@ ul.reasons {
 .notice.gone span {
   flex: 1 1 40ch;
 }
+
+.start-here {
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.start-here-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.start-here ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.start-here li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.start-here li > span {
+  display: block;
+}
+.start-here a[aria-current="step"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+.start-here-payoff {
+  margin: 8px 0 0;
+  font-weight: 500;
+}
+button.linklike {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--info-fg);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+#promote,
+#main {
+  scroll-margin-top: calc(var(--topbar-h, 0px) + 56px);
+}
+
+@media (max-width: 899px) {
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .topbar .spacer {
+    display: none;
+  }
+  .attention li {
+    grid-template-columns: 1fr;
+  }
+}
+
+.term {
+  position: relative;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.term:hover::after,
+.term:focus-visible::after {
+  content: attr(data-term);
+  position: absolute;
+  left: 0;
+  top: 100%;
+  z-index: 5;
+  width: max-content;
+  max-width: min(32ch, 80vw);
+  padding: 4px 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  font-size: 0.85em;
+  font-weight: 400;
+  text-decoration: none;
+  white-space: normal;
+}
+
+.assume-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.assume-list li {
+  overflow-wrap: anywhere;
+}
+
+.door-title {
+  font-size: 26px;
+  margin-bottom: 6px;
+}
+.door-lede {
+  font-size: 15px;
+  max-width: 60ch;
+}
+.door-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+/* One action per card: the card leads with who it is for, and ends on its Start here button. */
+.door-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+}
+.door-card h2 {
+  font-size: 20px;
+  margin: 0 0 6px;
+}
+.door-who {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+.door-action {
+  margin: auto 0 0;
+  padding-top: 12px;
+}
+a.btn.door-start {
+  display: inline-block;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 10px 16px;
+  text-decoration: none;
+  color: var(--text);
+  border-color: var(--ink);
+}
+a.btn.door-start.primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+:root[data-theme="dark"] a.btn.door-start.primary {
+  background: var(--paper);
+  color: var(--ink);
+}
+.door-aside {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.door-foot {
+  color: var(--muted);
+  font-size: 12px;
+}
+/* Links inside a sentence carry an underline, so they never rely on colour alone. */
+.door-foot a {
+  text-decoration: underline;
+}
+.trail-list,
+.brief-list {
+  padding-left: 18px;
+}
+.brief-list {
+  list-style: none;
+  padding-left: 0;
+}
+.landing h2 {
+  overflow-wrap: anywhere;
+}

@@ -119,8 +119,8 @@ export function Method() {
         telemetry over a Modbus-like poll, and a dispatch gateway that sends setpoints and waits for acks.
         Setpoints, acks and telemetry travel over a real NATS server embedded in the process with no network
         listener, in lockstep with the virtual clock. The clock steps 1 ms around disturbances and 100 ms
-        otherwise; a 4 h flexibility request simulates in well under a second. Seeded "recorded" traces come from a
-        separate analytic generator, so the twin is never validated against its own output.
+        otherwise; a 4 h flexibility request simulates in well under a second. Seeded "recorded" traces come
+        from a separate analytic generator, so the twin is never validated against its own output.
       </p>
       <h2>Personas</h2>
       <p>

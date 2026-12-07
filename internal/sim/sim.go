@@ -66,7 +66,7 @@ const (
 	// telemetry sample only when the two agree within this band.
 	socReanchorTolerancePercent = 0.5
 	// socPlausibilityBandPercent: with the plausibility check on, the EMS
-	// zeroes its setpoint when telemetry and integrated SoC disagree by more.
+	// falls back to its integrated SoC when the register disagrees by more.
 	socPlausibilityBandPercent = 3
 
 	// restoreSettleMs is how long after clearance the twin keeps the restore
@@ -390,7 +390,9 @@ type runner struct {
 	telSampleMs   int64
 	telReadback   units.PowerMW
 	socIntegrated units.SoCPercent
-	setpoint      units.PowerMW
+	// telStale: the last SoC sample is older than the freshness bound.
+	telStale bool
+	setpoint units.PowerMW
 
 	// telemetry bridge
 	lastPoll    int64
@@ -565,13 +567,8 @@ func (r *runner) ems(t int64, loadMW units.PowerMW) error {
 	if r.emsMode == emsCurtail {
 		sp = units.PowerMW(float64(r.emsStack)) * (loadMW - r.emsTarget + r.p.ImportMarginMW)
 	}
-	if r.telSoC <= r.p.SoCFloorPercent {
-		sp = 0
-	}
-	if r.p.FreshnessCheck && t-r.telSampleMs > r.p.TelemetryFreshnessMs {
-		sp = 0
-	}
-	if r.p.PlausibilityCheck && math.Abs(float64(r.telSoC-r.socIntegrated)) > socPlausibilityBandPercent {
+	r.telStale = t-r.telSampleMs > r.p.TelemetryFreshnessMs
+	if r.emsSoC() <= r.p.SoCFloorPercent {
 		sp = 0
 	}
 	if sp > r.p.BESSPowerMW {
@@ -582,6 +579,24 @@ func (r *runner) ems(t int64, loadMW units.PowerMW) error {
 	}
 	r.setpoint = sp
 	return nil
+}
+
+// emsSoC is the state of charge the EMS acts on, for its floor stop and its
+// ladder plan: the SoC register, or, with the plausibility check on and the
+// register more than socPlausibilityBandPercent from the SoC integrated from
+// PCS readback, that integrated estimate. A frozen register then cannot hide
+// the battery draining: the EMS keeps the request going on its own estimate
+// and still stops at the floor. With the freshness check on and the feed
+// stale, the EMS likewise acts on its estimate, which then integrates the
+// power it commanded (see stepEnergy).
+func (r *runner) emsSoC() units.SoCPercent {
+	if r.p.FreshnessCheck && r.telStale {
+		return r.socIntegrated
+	}
+	if r.p.PlausibilityCheck && math.Abs(float64(r.telSoC-r.socIntegrated)) > socPlausibilityBandPercent {
+		return r.socIntegrated
+	}
+	return r.telSoC
 }
 
 // bridge is the Modbus-to-NATS telemetry bridge: on each poll it samples
@@ -760,7 +775,7 @@ func (r *runner) sustainableBatteryMW(t int64) units.PowerMW {
 	if remainingH <= 0 {
 		return r.p.BESSPowerMW
 	}
-	above := float64(r.telSoC-r.p.SoCFloorPercent-ladderReservePadPercent) / 100
+	above := float64(r.emsSoC()-r.p.SoCFloorPercent-ladderReservePadPercent) / 100
 	mw := math.Max(0, above*float64(r.capacity)/remainingH)
 	return units.PowerMW(math.Min(mw, float64(r.p.BESSPowerMW)))
 }
@@ -909,14 +924,20 @@ func (r *runner) afterDip(t int64, b *balance, dispatchImport units.PowerMW) {
 
 // stepEnergy discharges the BESS by bessOut over dt and advances the EMS's
 // own SoC estimate, which integrates the PCS readback it last received
-// rather than the true output.
+// rather than the true output. With the freshness check on and the feed
+// stale, that readback is as old as the SoC sample, so the estimate
+// integrates the setpoint the EMS commanded instead.
 func (r *runner) stepEnergy(dt int64, bessOut units.PowerMW) {
 	e := units.EnergyOver(bessOut, units.DurationMs(dt))
 	r.soc -= units.SoCDelta(e, r.capacity)
 	if r.soc < 0 {
 		r.soc = 0
 	}
-	r.socIntegrated -= units.SoCDelta(units.EnergyOver(r.telReadback, units.DurationMs(dt)), r.capacity)
+	rate := r.telReadback
+	if r.p.FreshnessCheck && r.telStale {
+		rate = r.setpoint
+	}
+	r.socIntegrated -= units.SoCDelta(units.EnergyOver(rate, units.DurationMs(dt)), r.capacity)
 }
 
 // stepThermal advances cell temperature: heating with the square of

@@ -4,6 +4,7 @@ import { AddButton } from "../components/Actions";
 import { fmtTime } from "../components/format";
 import { InlineEdit } from "../components/InlineEdit";
 import { Id } from "../components/Links";
+import { Term } from "../components/Term";
 import { Num } from "../components/Num";
 import { RefusalBox } from "../components/Refusal";
 import { Status } from "../components/Status";
@@ -93,13 +94,13 @@ export default function DesignOfRecord() {
   const isHighlighted = useIsHighlighted();
   const versions = [...state.versions].reverse();
   const head = versions[0];
-  if (!head) return <p>No design of record yet.</p>;
+  if (!head) return <p>No approved design yet.</p>;
   return (
     <>
-      <h1>Design of record</h1>
+      <h1>Approved design</h1>
       <p className="muted small">
         The versioned baseline of control structure, plant parameters and parametric safety rules. Promotions
-        apply an experiment's patches through the fidelity gate; direct edits are labelled "not
+        apply an experiment's patches through the <Term id="fidelity-gate" />; direct edits are labelled "not
         twin-validated". Every new version re-runs automatically against the stored traces that validated its
         predecessor and stays validated only if it reproduces them within tolerance. The R10 hard rules sit
         outside it and cannot be changed.

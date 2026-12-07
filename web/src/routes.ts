@@ -46,10 +46,10 @@ export interface NavGroup {
 
 export const navGroups: NavGroup[] = [
   {
-    heading: "Hazard model",
+    heading: "Unsafe conditions",
     items: [
       { path: "control-structure", label: "Control structure" },
-      { path: "ucas", label: "UCAs" },
+      { path: "ucas", label: "Unsafe actions" },
       { path: "traceability", label: "Traceability" },
       { path: "assertions", label: "Assertions" },
     ],
@@ -59,8 +59,8 @@ export const navGroups: NavGroup[] = [
     items: [
       { path: "experiments", label: "Experiments" },
       { path: "faults", label: "Fault library" },
-      { path: "gamedays", label: "GameDays" },
-      { path: "design-of-record", label: "Design of record" },
+      { path: "gamedays", label: "Supervised drills" },
+      { path: "design-of-record", label: "Approved design" },
     ],
   },
   {
@@ -79,6 +79,8 @@ export const navGroups: NavGroup[] = [
       { path: "audit", label: "Audit trail" },
       { path: "settings", label: "Settings" },
       { path: "method", label: "Method and sources" },
+      { path: "glossary", label: "Glossary" },
+      { path: "assumptions", label: "Assumptions" },
     ],
   },
 ];
@@ -93,7 +95,7 @@ export interface Crumb {
 // rest is the path after the workspace base ("" for the dashboard).
 export function crumbsFor(rest: string, hash: string, base: string): Crumb[] {
   const parts = rest.split("/").filter(Boolean);
-  const anchor = decodeURIComponent(hash.replace(/^#/, ""));
+  const anchor = safeDecode(hash.replace(/^#/, ""));
   const home: Crumb = { label: "Dashboard", to: base };
   if (parts.length === 0) return [{ label: "Dashboard" }];
   if (parts[0] === "reliability") return [home, { label: "Reliability dashboard" }];
@@ -105,4 +107,13 @@ export function crumbsFor(rest: string, hash: string, base: string): Crumb[] {
     return [home, { label: g.heading }, page, ...(entity ? [{ label: entity }] : [])];
   }
   return [home];
+}
+
+/** decodeURIComponent that falls back to the raw text on a malformed escape such as "%". */
+export function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }

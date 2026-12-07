@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { AttentionItem } from "../components/AttentionItem";
+import { Term } from "../components/Term";
 import { Num } from "../components/Num";
 import { Chip, type Tone } from "../components/Status";
 import { headline, useAttention } from "../hooks/useAttention";
@@ -11,14 +12,18 @@ import type { Metric } from "../types";
 
 // Plain-language names for the scorecard; the precise definition stays in
 // the tooltip for the engineers.
-const plainMetricName: Record<string, string> = {
-  "uca-coverage": "Unsafe actions covered by a confirmed tier and a test",
-  "hazard-assertions": "Hazards proven controlled on the current design",
+const plainMetricName: Record<string, ReactNode> = {
+  "uca-coverage": (
+    <>
+      Unsafe actions covered by a confirmed <Term id="tier" /> and a test
+    </>
+  ),
+  "hazard-assertions": "Unsafe conditions proven controlled on the current design",
   "stale-scenarios": "Scenarios waiting for re-analysis",
   "gated-insights": "Design changes backed by validated evidence",
   "evidence-completeness": "Commissioning tests with evidence",
 };
-const plainLabel = (m: Metric) =>
+const plainLabel = (m: Metric): ReactNode =>
   plainMetricName[m.id] ??
   (m.id.startsWith("budget-") ? m.label.replace("Error budget remaining, ", "Error budget left: ") : m.label);
 
@@ -44,7 +49,7 @@ function ReadinessTile({
   value,
   metric,
 }: {
-  label: string;
+  label: ReactNode;
   value: ReactNode;
   metric: Metric | undefined;
 }) {
@@ -88,7 +93,11 @@ export function ReliabilityDashboard() {
       {readOnly && (
         <div className="readiness" aria-label="Site readiness">
           <ReadinessTile
-            label="Hazards proven controlled"
+            label={
+              <>
+                <Term id="hazard" /> proven controlled
+              </>
+            }
             value={hazardMetric?.state === "not-evaluated" ? "updating" : fraction(hazardMetric)}
             metric={hazardMetric}
           />

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gridrc/internal/bus"
 	"gridrc/internal/seedgen"
@@ -36,6 +37,21 @@ func main() {
 	}
 	if err := os.WriteFile("fixtures/seed/seed.v1.json", out, 0o644); err != nil {
 		log.Fatal(err)
+	}
+	files, err := seedgen.SharedFactsFiles(bun.State)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for path, data := range files {
+		if strings.HasPrefix(path, "pm/") {
+			if fi, err := os.Stat("pm"); err != nil || !fi.IsDir() {
+				continue // the public mirror has no pm/
+			}
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("wrote", path)
 	}
 	for _, d := range []string{"exports/openslo", "exports/prometheus"} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

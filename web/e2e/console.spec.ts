@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { PERSONAS, SEED, WORKSPACE_ID } from "./seed";
+import { CONSOLE_LANDING_LINE } from "../src/copy";
+import { BANNED_NAMES } from "../src/testing/bannedNames";
 
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -12,7 +14,7 @@ async function boxOf(loc: Locator) {
 }
 
 async function start(page: Page) {
-  await page.goto("/");
+  await page.goto("/console");
   await page.getByRole("button", { name: "Start my workspace" }).click();
   await page.waitForURL(new RegExp(`/w/${WORKSPACE_ID.source}`));
   await expect(page.getByTestId("metric-uca-coverage")).toBeVisible();
@@ -43,7 +45,7 @@ async function enableAskMe(page: Page) {
 }
 
 test("a link alone never creates a workspace; the button does", async ({ page, request }) => {
-  await page.goto("/");
+  await page.goto("/console");
   await expect(page.getByText("FICTIONAL DATA")).toBeVisible();
   const r = await request.get("/api/w/aaaaaaaaaaaaaaaaaaaaaaaaaa/state");
   expect(r.status()).toBe(404);
@@ -150,6 +152,18 @@ test("a validated twin promotes simulation insights, and compliance is read-only
   await asPersona(page, PERSONAS.compliance.name);
   await expect(page.getByRole("button", { name: "Promote insight" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Edit / })).toHaveCount(0);
+});
+
+test("a promoted experiment's fault run, re-run with its own fix, says so", async ({ page }) => {
+  const base = await start(page);
+  await page.goto(`${base}/experiments/EXP-1`);
+  await expect(page.getByTestId("own-fix-run")).toContainText(
+    "This fault run is on v2, which already includes this experiment's own design change",
+  );
+  await expect(page.getByText(/17 of the 24 swept requests, down to 5\.4 %/)).toBeVisible();
+  await page.goto(`${base}/experiments/EXP-7`);
+  await expect(page.getByRole("heading", { name: /Frozen SoC telemetry/ })).toBeVisible();
+  await expect(page.getByTestId("own-fix-run")).toHaveCount(0);
 });
 
 test("the product manager lands on plant and commissioning readiness", async ({ page }) => {
@@ -358,7 +372,7 @@ test("personas are named by the app, and delete removes the workspace", async ({
   await page.getByRole("button", { name: "Delete workspace…" }).click();
   await expect(page.getByRole("dialog")).toContainText("audit entries, now and for good");
   await page.getByRole("dialog").getByRole("button", { name: "Delete workspace" }).click();
-  await page.waitForURL((u) => u.pathname === "/");
+  await page.waitForURL((u) => u.pathname === "/console");
   await expect(page.getByRole("button", { name: "Start my workspace" })).toBeVisible();
   await expect(page.getByText(/Idle workspaces are deleted after \d+ days/)).toBeVisible();
   const res = await page.request.get(`${apiRoot(base)}/state`);
@@ -408,3 +422,355 @@ for (const theme of ["light", "dark"]) {
     expect(failures).toEqual([]);
   });
 }
+
+async function axeClean(page: Page) {
+  const r = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(r.violations).toEqual([]);
+}
+
+test("Sasha's guided path: four steps, current step follows the page, axe clean in every state", async ({
+  page,
+}) => {
+  await page.goto("/console");
+  await expect(page.getByText(CONSOLE_LANDING_LINE)).toBeVisible();
+  await expect(page.getByText("Sasha, SRE")).toBeVisible();
+  const base = await start(page);
+  const strip = page.getByRole("navigation", { name: "Start here" });
+  const current = strip.locator('[aria-current="step"]');
+
+  // 1: the dashboard
+  await expect(strip.getByRole("link")).toHaveCount(4);
+  await expect(current).toHaveText("See what needs attention");
+  await axeClean(page);
+
+  // 2: the run
+  await strip.getByRole("link", { name: "Open a flexibility request run" }).click();
+  await expect(current).toHaveText("Open a flexibility request run");
+  await axeClean(page);
+
+  // 3: the evidence
+  await strip.getByRole("link", { name: "Check the evidence" }).click();
+  await expect(current).toHaveText("Check the evidence");
+  await axeClean(page);
+
+  // 4: approve
+  await strip.getByRole("link", { name: "Approve the change" }).click();
+  await expect(page).toHaveURL(/experiments\/EXP-7#promote$/);
+  await expect(current).toHaveText("Approve the change");
+  await expect(page.locator("#promote")).toBeInViewport();
+  await expect(strip).toContainText("That's the loop an internal ops tool should make easy");
+  await axeClean(page);
+  await page.getByRole("button", { name: "Promote insight" }).click();
+  await expect(page.getByText("promoted", { exact: true }).first()).toBeVisible();
+  const result = page.getByTestId("promote-result");
+  await expect(result).toBeInViewport();
+  await expect(result).toBeFocused();
+  await expect(result.locator(".start-here-payoff")).toBeInViewport();
+  await expect(result.locator(".start-here-payoff")).toContainText("That's the loop");
+  await axeClean(page);
+  await page.reload();
+  await expect(page.getByTestId("promote-result")).toBeVisible();
+
+  // off the path: no step is current
+  await page.goto(`${base}/ucas`);
+  await expect(strip).toBeVisible();
+  await expect(current).toHaveCount(0);
+  await axeClean(page);
+
+  // dismissed, and it stays dismissed after a reload
+  await strip.getByRole("button", { name: "Hide the guide" }).click();
+  await expect(strip).toHaveCount(0);
+  await axeClean(page);
+  await page.reload();
+  await expect(page.getByTestId("persona-menu")).toBeVisible();
+  await expect(strip).toHaveCount(0);
+  await page.getByRole("button", { name: "Start here", exact: true }).click();
+  await expect(strip).toBeVisible();
+
+  // a phone-width screen
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(base);
+  await expect(page.getByTestId("persona-menu")).toBeVisible();
+  const noSideways = async () => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    const pm = await boxOf(page.getByTestId("persona-menu"));
+    expect(pm.x + pm.width).toBeLessThanOrEqual(375);
+  };
+  await noSideways();
+  const box = await boxOf(strip);
+  expect(box.x + box.width).toBeLessThanOrEqual(375);
+  const fits = await page.locator(".start-here").evaluate((el) => el.scrollWidth <= el.clientWidth);
+  expect(fits).toBe(true);
+  await axeClean(page);
+  // and with the strip hidden, the restore button stays reachable
+  await strip.getByRole("button", { name: "Hide the guide" }).click();
+  await noSideways();
+  const restore = await boxOf(page.getByRole("button", { name: "Start here", exact: true }));
+  expect(restore.x + restore.width).toBeLessThanOrEqual(375);
+  await axeClean(page);
+});
+
+test("a persona who cannot promote still sees step 4", async ({ page }) => {
+  await start(page);
+  await asPersona(page, PERSONAS.compliance.name);
+  await expect(
+    page.getByRole("navigation", { name: "Start here" }).getByRole("link", { name: "Approve the change" }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Start here" })
+    .getByRole("link", { name: "Approve the change" })
+    .click();
+  await expect(page.getByTestId("promote-locked")).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Promote insight" })).toHaveCount(0);
+  await axeClean(page);
+});
+
+test("keyboard: skip link, hide/restore and step 4 focus", async ({ page }) => {
+  await start(page);
+  await expect(page.getByTestId("persona-menu")).toBeVisible();
+  // skip link: the focused Hide the guide button is not under the topbar
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const hide = page.getByRole("button", { name: "Hide the guide" });
+  await expect(hide).toBeFocused();
+  const hb = await boxOf(hide);
+  const tb = await boxOf(page.locator(".topbar"));
+  expect(hb.y).toBeGreaterThanOrEqual(tb.y + tb.height);
+  // hide and restore keep focus on a control
+  await page.keyboard.press("Enter");
+  const restore = page.getByRole("button", { name: "Start here", exact: true });
+  await expect(restore).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(hide).toBeFocused();
+  // step 4 moves focus to the Promote heading, and the next Tab lands in the card
+  const link = page
+    .getByRole("navigation", { name: "Start here" })
+    .getByRole("link", { name: "Approve the change" });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#promote")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#promote ~ .card :focus")).toHaveCount(1);
+});
+
+test("a returning visitor with ?guide=1 gets the strip back", async ({ page }) => {
+  await start(page);
+  const strip = page.getByRole("navigation", { name: "Start here" });
+  await strip.getByRole("button", { name: "Hide the guide" }).click();
+  await page.goto("/console?guide=1");
+  await expect(strip).toBeVisible();
+});
+
+test("a malformed hash does not blank the page", async ({ page }) => {
+  const base = await start(page);
+  await page.goto(`${base}/ucas#%`);
+  await expect(page.getByTestId("persona-menu")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Start here" })).toBeVisible();
+});
+
+const INTERFACE_TEXT =
+  "h1,h2,h3,h4,th,label,button,nav,.crumbbar,.start-here,.landing p,.trail-list li,.brief-list li,[data-testid^=metric-] .lbl";
+const INTERNAL_TERMS =
+  /\bSTPA\b|\bUCAs?\b(?!-\d)|\bLS\b(?!-\d)|loss scenario|fidelity gate|GameDays?\b|design of record/i;
+
+const PLAIN_ONLY = /\bhazards?\b|\btiers?\b|\bsign-off roles?\b/i;
+// "opportunistic (capacity) tier" is the public vocabulary, so only that phrase is exempt.
+const offendingPlain = (text: string) =>
+  text.split("\n").filter((l) => PLAIN_ONLY.test(l.replace(/opportunistic( capacity)? tier/gi, "")));
+const offending = (text: string) => text.split("\n").filter((l) => INTERNAL_TERMS.test(l));
+
+async function interfaceText(page: Page) {
+  return page.evaluate(
+    (sel) =>
+      Array.from(document.querySelectorAll<HTMLElement>(sel))
+        .map((e) => e.innerText)
+        .join("\n"),
+    INTERFACE_TEXT,
+  );
+}
+
+test("first screens say plain labels, not internal terms", async ({ page }) => {
+  await page.goto("/console");
+  await expect(page.locator(".landing h1")).toBeVisible();
+  const landing = await interfaceText(page);
+  expect(offending(landing)).toEqual([]);
+  expect(offendingPlain(landing)).toEqual([]);
+  expect(landing).not.toMatch(/\bSoC\b/);
+
+  const base = await start(page);
+  for (const path of ["", "/experiments/EXP-7", "/design-of-record", "/experiments/EXP-7#promote"]) {
+    await page.goto(`${base}${path}`);
+    await expect(page.getByRole("navigation", { name: "Start here" })).toBeVisible();
+    await expect(page.locator("main h1, main h2").first()).toBeVisible();
+    const text = await interfaceText(page);
+    expect(offending(text), path).toEqual([]);
+    expect(offendingPlain(text), path).toEqual([]);
+    const strip = await page.locator(".start-here").innerText();
+    expect(strip, path).not.toMatch(/\bSoC\b/);
+  }
+});
+
+test("the front door, trail and brief use plain words", async ({ page }) => {
+  for (const path of ["/", "/trail", "/brief"]) {
+    await page.goto(path);
+    await expect(page.locator(".landing h1")).toBeVisible();
+    const text = await interfaceText(page);
+    expect(offending(text), path).toEqual([]);
+    expect(text, path).not.toMatch(/\bSoC\b/);
+    expect(text, path).not.toMatch(BANNED_NAMES);
+    // /trail and /brief are deeper pages: real terms are allowed in their body, so only headings are held to plain words.
+    const plain =
+      path === "/trail" || path === "/brief"
+        ? await page.evaluate(() =>
+            Array.from(document.querySelectorAll<HTMLElement>("h1,h2,nav,button"))
+              .map((e) => e.innerText)
+              .join("\n"),
+          )
+        : text;
+    expect(offendingPlain(plain), path).toEqual([]);
+  }
+});
+
+test("every term on the brief names its real term", async ({ page }) => {
+  await page.goto("/brief");
+  await expect(page.locator(".brief-metrics .term").first()).toBeVisible();
+  const terms = await page.locator(".term").evaluateAll((els) => els.map((e) => e.getAttribute("data-term")));
+  expect(terms.length).toBeGreaterThan(0);
+  for (const t of terms) expect(t ?? "").not.toBe("");
+});
+
+test("a focused plain-label term shows its real term", async ({ page }) => {
+  await page.goto("/console");
+  const term = page.locator(".term").first();
+  await expect(term).toBeVisible();
+  for (let i = 0; i < 60 && !(await term.evaluate((e) => e === document.activeElement)); i++)
+    await page.keyboard.press("Tab");
+  await expect(term).toBeFocused();
+  const want = await term.getAttribute("data-term");
+  const got = await term.evaluate((e) => getComputedStyle(e, "::after").content);
+  expect(got.replace(/^"(.*)"$/, "$1")).toBe(want);
+});
+
+test("the glossary is axe clean at the top level and inside a workspace", async ({ page }) => {
+  await page.goto("/glossary");
+  await expect(page.getByRole("heading", { name: "Glossary" })).toBeVisible();
+  await axeClean(page);
+  const base = await start(page);
+  await page.goto(`${base}/glossary`);
+  await expect(page.getByRole("heading", { name: "Glossary", level: 1 })).toBeVisible();
+  await axeClean(page);
+  await page
+    .getByRole("navigation", { name: "Sections" })
+    .getByRole("link", { name: "Unsafe actions" })
+    .click();
+  await expect(page).toHaveURL(/\/ucas$/);
+});
+
+test("a malformed hash on the glossary does not crash it", async ({ page }) => {
+  await page.goto("/glossary#%");
+  await expect(page.getByRole("heading", { name: "Glossary", level: 1 })).toBeVisible();
+  const base = await start(page);
+  await page.goto(`${base}/glossary#%`);
+  await expect(page.getByRole("heading", { name: "Glossary", level: 1 })).toBeVisible();
+});
+
+const FIRST_QUESTION =
+  "Who has dispatch authority during a utility flexibility request, and who can override it?";
+
+async function expectAssumptions(page: Page) {
+  await expect(page.getByRole("heading", { name: "Assumptions", level: 1 })).toBeVisible();
+  const row = page.getByTestId("fact-battery.reservePct");
+  await expect(row).toContainText("battery.reservePct");
+  await expect(row).toContainText("20 %");
+  await expect(row).toContainText("assumed");
+  await expect(page.getByText(FIRST_QUESTION)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Assumptions only this app makes" })).toBeVisible();
+  await axeClean(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await axeClean(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
+test("the Assumptions page works outside a workspace, axe clean, no sideways scroll at 375", async ({
+  page,
+}) => {
+  await page.goto("/assumptions");
+  await expectAssumptions(page);
+  await expect(page.getByText("safety.socReserveFloorPercent")).toBeVisible();
+});
+
+test("the Assumptions page works inside a workspace and shows the assumed figures", async ({ page }) => {
+  const base = await start(page);
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Assumptions" }).click();
+  await expect(page).toHaveURL(/\/assumptions$/);
+  await expectAssumptions(page);
+  await expect(page.getByText("SITE-2.largeLoadTariff")).toBeVisible();
+  await page.goto(`${base}/assumptions`);
+  await expect(page.getByRole("heading", { name: "Assumptions", level: 1 })).toBeVisible();
+});
+
+test("front door: Sasha's path opens the console with the strip", async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("one plant, two customers");
+  // The next step is the heaviest thing in its card: Start here outweighs the body copy beside it.
+  const sasha = page.getByRole("link", { name: "Start here: Sasha's 90-second path" });
+  const weight = await sasha.evaluate((a) => {
+    const s = getComputedStyle(a);
+    const copy = a.closest("section")?.querySelector("p:not(.door-who):not(.door-action)");
+    const bodySize = copy ? parseFloat(getComputedStyle(copy).fontSize) : Infinity;
+    return { size: parseFloat(s.fontSize), bold: Number(s.fontWeight), bodySize };
+  });
+  expect(weight.size).toBeGreaterThan(weight.bodySize);
+  expect(weight.bold).toBeGreaterThanOrEqual(600);
+  await expect(page.getByRole("heading", { name: "What the reviews changed" })).toHaveCount(0);
+  await sasha.click();
+  await expect(page).toHaveURL(/\/console\?guide=1$/);
+  await page.getByRole("button", { name: "Start my workspace" }).click();
+  await page.waitForURL(new RegExp(`/w/${WORKSPACE_ID.source}`));
+  const strip = page.getByRole("navigation", { name: "Start here" });
+  await expect(strip.locator('[aria-current="step"]')).toHaveText("See what needs attention");
+  await ctx.close();
+});
+
+test("front door: a dismissed strip returns through Start here, and a cookie keeps / at /", async ({
+  page,
+}) => {
+  await start(page);
+  const strip = page.getByRole("navigation", { name: "Start here" });
+  await strip.getByRole("button", { name: "Hide the guide" }).click();
+  await expect(strip).toHaveCount(0);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("one plant, two customers");
+  await page.getByRole("link", { name: "Start here: Sasha's 90-second path" }).click();
+  await page.waitForURL(new RegExp(`/w/${WORKSPACE_ID.source}`));
+  await expect(strip).toBeVisible();
+});
+
+test("a stale workspace cookie lands on the console landing and is cleared", async ({ page, context }) => {
+  await context.addCookies([
+    { name: "gridrc_ws", value: "zzzzzzzzzzzzzzzzzzzzzzzzzz", url: "http://localhost" },
+  ]);
+  await page.goto("/console?guide=1");
+  await expect(page.getByRole("button", { name: "Start my workspace" })).toBeVisible();
+  await expect(page.getByText("Workspace unavailable")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/console\?guide=1$/);
+  const left = (await context.cookies()).filter((c) => c.name === "gridrc_ws");
+  expect(left).toEqual([]);
+});
+
+test("the front door, trail and brief are axe clean with no sideways scroll at 375", async ({ page }) => {
+  for (const path of ["/", "/trail", "/brief"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await axeClean(page);
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
+    await axeClean(page);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
+});

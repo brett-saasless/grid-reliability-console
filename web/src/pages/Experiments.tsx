@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ownFixNote } from "../ownFixRun";
 import { Link, useParams } from "react-router-dom";
 import { call, errorMessage } from "../api";
 import { TraceChart, drMarkers } from "../components/Chart";
@@ -6,6 +7,7 @@ import { ActionButton, AddButton, DeleteButton } from "../components/Actions";
 import { fmtDuration, fmtTime } from "../components/format";
 import { InlineEdit } from "../components/InlineEdit";
 import { Crumbs, Id, Ids } from "../components/Links";
+import { Term } from "../components/Term";
 import { Num } from "../components/Num";
 import { RefusalBox } from "../components/Refusal";
 import { Status, StaleFlag } from "../components/Status";
@@ -13,7 +15,8 @@ import { useAction } from "../hooks/useAction";
 import { useIsHighlighted, useWorkspace } from "../store";
 import { headVersion } from "../selectors";
 import type { ExpResult, Experiment, State, Trace } from "../types";
-import { FULL_REQUEST_LINE } from "../copy";
+import { FULL_REQUEST_LINE, SRE_GUIDE_PAYOFF } from "../copy";
+import { GuideContext } from "../guideContext";
 
 export function Experiments() {
   const { state, base } = useWorkspace();
@@ -22,15 +25,16 @@ export function Experiments() {
     <>
       <h1>Experiments</h1>
       <p className="muted small">
-        Chaos-twin record in four steps (van Erp et al. 2026): hypothesis and baseline → run in the twin →
-        blast radius and design change → insight promoted to the design of record.
+        Experiment record in four steps (van Erp et al. 2026): hypothesis and baseline → run in the{" "}
+        <Term id="twin" /> → blast radius and design change → insight promoted to the{" "}
+        <Term id="design-of-record" />.
       </p>
       <table>
         <thead>
           <tr>
             <th>ID</th>
             <th>Title</th>
-            <th>UCAs</th>
+            <th>Unsafe actions</th>
             <th>Stage</th>
             <th>Assertions on last run</th>
             <th className="num">Runs</th>
@@ -364,6 +368,16 @@ export function ExperimentDetail() {
   const baseT = useTrace(ws, id ?? "", "baseline", e?.result?.ranAtMs);
   const des = useTrace(ws, id ?? "", "design", e?.designResult?.ranAtMs);
   const head = headVersion(state);
+  const guide = useContext(GuideContext);
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  const wasPromoted = useRef(e?.stage === "promoted");
+  const promoted = e?.stage === "promoted";
+  useEffect(() => {
+    if (promoted && !wasPromoted.current) {
+      wasPromoted.current = true;
+      resultRef.current?.focus();
+    }
+  }, [promoted]);
   if (!e || !head) return <p>No experiment {id}.</p>;
   const chans = chartChannels(e, state);
   const records = [
@@ -423,11 +437,11 @@ export function ExperimentDetail() {
             area={AREA}
           />
         </div>
-        <div>UCAs</div>
+        <div>Unsafe actions</div>
         <div>
           <InlineEdit kind="experiment" id={e.id} field="ucaIds" value={e.ucaIds} type="ids" area={AREA} />
         </div>
-        <div>Loss scenarios</div>
+        <div>Failure scenarios</div>
         <div>
           <InlineEdit
             kind="experiment"
@@ -521,6 +535,11 @@ export function ExperimentDetail() {
       {e.result ? (
         <>
           <ResultTable r={e.result} label="Fault run" />
+          {ownFixNote(e) && (
+            <p className="notice" data-testid="own-fix-run">
+              {ownFixNote(e)}
+            </p>
+          )}
           <div className="card mt-8">
             <h3>Worst run vs. no-fault baseline</h3>
             {res.t && baseT.t ? (
@@ -588,12 +607,13 @@ export function ExperimentDetail() {
         </>
       )}
 
-      <h2>4 · Promote the insight to the design of record</h2>
+      <h2 id="promote">4 · Promote the insight to the approved design</h2>
       <div className={`card ${isHighlighted(e.id) ? "hl" : ""}`}>
         <p className="small">
-          Promotion gate: the head model must be validated against a trace-bearing record, or a confirmed,
-          trace-bearing GameDay or commissioning record must confirm the insight. Hand-entered results never
-          count. If the head moved since this experiment ran, re-run on current head; there is no merge.
+          Evidence check: the head model must be validated against a trace-bearing record, or a confirmed,
+          trace-bearing supervised drill or commissioning record must confirm the insight. Hand-entered
+          results never count. If the head moved since this experiment ran, re-run on current head; there is
+          no merge.
         </p>
         <div className="kv small">
           <div>Head</div>
@@ -629,6 +649,26 @@ export function ExperimentDetail() {
               label="Promote insight"
               onClick={() => call("POST", `/api/w/${ws}/experiments/${e.id}/promote`)}
             />
+          </div>
+        )}
+        {!can(AREA) && e.stage !== "promoted" && (
+          <p className="small muted mt-8" data-testid="promote-locked">
+            Your role can read this run but not promote it. To press Promote insight, switch to Sasha, SRE, in
+            the persona menu at top right.
+          </p>
+        )}
+        {e.stage === "promoted" && (
+          <div className="mt-8">
+            <p className="small" tabIndex={-1} ref={resultRef} data-testid="promote-result">
+              Promoted as <Id id={`v${e.promotedVersion}`} />, gate: {e.promotionGate}. The evidence check
+              passed.
+              {!guide.hidden && e.id === "EXP-7" && (
+                <>
+                  {" "}
+                  <span className="start-here-payoff">{SRE_GUIDE_PAYOFF}</span>
+                </>
+              )}
+            </p>
           </div>
         )}
       </div>

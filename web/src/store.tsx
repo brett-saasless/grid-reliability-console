@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { call, errorMessage, setPersonaHeader } from "./api";
+import { isWorkspaceGone } from "./workspaceGone";
 import type { Area, Derived, Info, Job, Meta, Persona, State } from "./types";
 
 interface WorkspaceContextValue {
@@ -50,6 +51,11 @@ export function useWorkspace(): WorkspaceContextValue {
   const ctx = useContext(WorkspaceContext);
   if (!ctx) throw new Error("useWorkspace must be used inside WorkspaceProvider");
   return ctx;
+}
+
+/** The workspace, or null outside one (the landing page and the glossary). */
+export function useOptionalWorkspace(): WorkspaceContextValue | null {
+  return useContext(WorkspaceContext);
 }
 
 // useIsHighlighted reports whether an ID was touched by the latest change.
@@ -105,12 +111,13 @@ export function WorkspaceProvider({
   personaId: string;
   go: (id: string, replace?: boolean) => void;
   children: ReactNode;
-  fallback: (err: string | null) => ReactNode;
+  fallback: (err: string | null, gone: boolean) => ReactNode;
 }) {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [data, setData] = useState<{ state: State; derived: Derived; info: Info } | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
   const [lastChange, setLastChange] = useState<WorkspaceContextValue["lastChange"]>(null);
   const highlightTimer = useRef<number | undefined>(undefined);
@@ -124,8 +131,10 @@ export function WorkspaceProvider({
       setData({ state: d.state, derived: d.derived, info: d.info });
       if (d.job) setJob(d.job);
       setErr(null);
+      setGone(false);
     } catch (e) {
       setErr(errorMessage(e));
+      setGone(isWorkspaceGone(e));
     }
   }, [ws]);
 
@@ -244,7 +253,7 @@ export function WorkspaceProvider({
     };
   }, [ws, meta, data, persona, job, lastChange, switchPersona, refresh]);
 
-  if (!value) return <>{fallback(err)}</>;
+  if (!value) return <>{fallback(err, gone)}</>;
   return (
     <WorkspaceContext.Provider value={value}>
       <HighlightContext.Provider value={isHighlighted}>{children}</HighlightContext.Provider>

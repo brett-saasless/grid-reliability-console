@@ -249,7 +249,7 @@ export function AttentionItem({ item }: { item: Attention }) {
               Missing sign-off: {roleNames(missing)}.
             </>
           }
-          act={<Link to={`${base}/gamedays/${g.id}`}>Open GameDay</Link>}
+          act={<Link to={`${base}/gamedays/${g.id}`}>Open supervised drill</Link>}
         />
       );
     }
@@ -277,7 +277,7 @@ export function AttentionItem({ item }: { item: Attention }) {
               ))}
             </>
           }
-          act={<Link to={`${base}/ucas`}>Open UCAs</Link>}
+          act={<Link to={`${base}/ucas`}>Open unsafe actions</Link>}
         />
       );
     }

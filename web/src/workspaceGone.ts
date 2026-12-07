@@ -30,5 +30,12 @@ export function goneMessage(ephemeral: boolean): string {
 // startOver forgets the workspace and opens the landing page.
 export function startOver() {
   document.cookie = `${WORKSPACE_COOKIE}=; Max-Age=0; path=/`;
-  window.location.assign("/");
+  window.location.assign("/console");
 }
+
+/** The workspace id in the visitor's cookie, if any. */
+export const workspaceFromCookie = (): string | undefined =>
+  document.cookie
+    .split("; ")
+    .find((c) => c.startsWith(`${WORKSPACE_COOKIE}=`))
+    ?.split("=")[1];

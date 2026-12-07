@@ -25,3 +25,14 @@ export function fmtDate(ms?: number): string {
 
 // plural picks the word ending for a count: plural(n, " is", "s are").
 export const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+// fmtMW is megawatts to at most one decimal place, without a trailing ".0".
+export const fmtMW = (mw: number) => String(Math.round(mw * 10) / 10);
+
+// firmFlexSplit says how much of a building's IT load is firm and how much is flexible.
+export function firmFlexSplit(itLoadMW: number, flexMW: number): string {
+  const firm = itLoadMW - flexMW;
+  return Number(fmtMW(flexMW)) === 0
+    ? `${fmtMW(firm)} MW firm IT`
+    : `${fmtMW(firm)} MW firm + ${fmtMW(flexMW)} MW flexible IT`;
+}
