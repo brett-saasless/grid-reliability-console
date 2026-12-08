@@ -14,7 +14,7 @@ The app follows one chain from hazard to evidence:
 
 control structure → unsafe control action → loss scenario → human-confirmed test tier → simulator experiment → temporal assertion result → design change → evidence
 
-**Live demo:** https://gridrc-demo-966316922435.us-west1.run.app (Google Cloud Run). It opens in seconds, with AskMe on. That server keeps no disk, so workspaces reset whenever it restarts or sleeps after about 15 quiet minutes; visitors tick an acknowledgement before starting one, and Export in Settings keeps a copy.
+**Live demo:** https://gridrc-demo-966316922435.us-west1.run.app (Google Cloud Run). It opens in seconds, with AskMe on. That server keeps no disk, so workspaces reset whenever it restarts or is redeployed; visitors tick an acknowledgement before starting one, and Export in Settings keeps a copy.
 
 ## For evaluators
 
@@ -50,7 +50,6 @@ Every workspace starts with seven fictional personas, one per role. Names are ch
 | Docker | `docker build -t gridrc . && docker run -p 8080:8080 -v gridrc:/data gridrc` | http://localhost:8080 |
 | Dev | `make dev` (Go API on :8080 + Vite on :5173, proxied) | http://localhost:5173 |
 | Live demo (Cloud Run) | already running; see [Hosted on Cloud Run](#hosted-on-cloud-run-the-live-demo) | https://gridrc-demo-966316922435.us-west1.run.app |
-| Hosted (Railway) | Deploy this repo on Railway; see [Hosted on Railway](#hosted-on-railway) | the Railway URL |
 
 Requirements: Go 1.26 and Node 24.
 
@@ -58,29 +57,18 @@ The front door at `/` introduces both apps. Press **Start my workspace** on the 
 
 ### Hosted on Cloud Run (the live demo)
 
-The live demo runs on Google Cloud Run's free tier, built from this repository's `Dockerfile`:
+The live demo runs on Google Cloud Run, built from this repository's `Dockerfile`:
 
 ```bash
-gcloud run deploy gridrc-demo --source . --region us-west1 --allow-unauthenticated --max-instances 1 --min-instances 0 --no-cpu-throttling --execution-environment gen2 --cpu 1 --memory 512Mi --set-env-vars GRIDRC_MODE=hosted,GRIDRC_DATA_DIR=/data,GRIDRC_TRUST_PROXY=1,GRIDRC_EPHEMERAL=1,GOMEMLIMIT=300MiB
+gcloud run deploy gridrc-demo --source . --region us-west1 --allow-unauthenticated --max-instances 1 --min-instances 1 --no-cpu-throttling --execution-environment gen2 --cpu 1 --memory 512Mi --set-env-vars GRIDRC_MODE=hosted,GRIDRC_DATA_DIR=/data,GRIDRC_TRUST_PROXY=1,GRIDRC_EPHEMERAL=1,GOMEMLIMIT=300MiB
 ```
 
 AskMe's key is then attached from Secret Manager with `--set-secrets`, mapping the `GRIDRC_ASKME_API_KEY` variable to the latest version of the secret `gridaskme`.
 
-- **One instance, scaled to zero when idle.** The first visit after a quiet spell waits a few seconds for it to start.
-- **No disk.** Cloud Run's filesystem does not survive a restart, a deploy, or scaling to zero after about 15 quiet minutes, so every workspace is wiped then. `GRIDRC_EPHEMERAL=1` makes the app say so: the landing page asks visitors to acknowledge the reset before starting, the workspace notice and Settings repeat it, and Export keeps a copy.
+- **One instance, kept warm.** `--min-instances 1` keeps one instance running, so no visitor waits for a cold start; it is billed while it runs. With `--min-instances 0` it scales to zero when idle, costs nothing then, and the first visit after a quiet spell waits a few seconds. `--max-instances 1` keeps it to one: workspaces live in that one process, so a second instance would split them.
+- **No disk.** Cloud Run's filesystem is held in memory and does not survive a restart or a deploy (or scaling to zero, with `--min-instances 0`), so every workspace is wiped then. `GRIDRC_EPHEMERAL=1` makes the app say so: the landing page asks visitors to acknowledge the reset before starting, the workspace notice and Settings repeat it, and Export keeps a copy.
 - **Workspace gone.** If a page is open when its workspace is wiped, the next request is refused with `workspace.not-found`; the app then shows a notice explaining the reset, with a **Start a new workspace** button, and AskMe says the same instead of failing silently.
 - **AskMe's key** lives in Secret Manager (`gridaskme`), readable only by the service's account; a $1 budget alert watches the project.
-
-### Hosted on Railway
-
-`railway.json` builds the `Dockerfile`, runs one replica and health-checks `/readyz`. In the Railway dashboard:
-
-1. **New project → Deploy from GitHub repo**, and pick this repository (grant Railway's GitHub app access if it is private).
-2. **Add a Volume** to the service, mounted at `/data`. Workspaces are SQLite files there; without it they vanish on every deploy.
-3. **Variables:** `GRIDRC_MODE=hosted`, `GRIDRC_DATA_DIR=/data`, `GOMEMLIMIT=300MiB`, `GRIDRC_TRUST_PROXY=1`. The other variables have sensible defaults (see the table below). Railway sets `PORT` itself. For AskMe, also add `GRIDRC_ASKME_API_KEY` as a sealed variable.
-4. **Settings → Networking → Generate Domain.**
-
-Keep it at **one replica**: workspaces live on one volume with in-memory state, so a second replica would split them. The memory settings assume about 512 MB; raise `GOMEMLIMIT` on a larger plan. `fly.toml` is an alternative host config.
 
 ### AskMe
 
@@ -122,7 +110,7 @@ Every variable is read once at startup. A malformed or out-of-range value stops 
 | `GRIDRC_EDITS_PER_MINUTE` | 60 | per-workspace write limit (hosted only) |
 | `GRIDRC_IMPORT_MAX_MB` | 5 | import size cap |
 | `GRIDRC_EPHEMERAL` | false | the data directory does not survive a restart (Cloud Run): the UI says workspaces reset instead of promising the idle period |
-| `GRIDRC_TRUST_PROXY` | false | read the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Railway or Fly |
+| `GRIDRC_TRUST_PROXY` | false | read the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Cloud Run or another proxy that appends the visitor's address to `X-Forwarded-For`, or visitors could forge it |
 | `GRIDRC_ASKME_API_KEY` | unset | Anthropic API key for AskMe; unset means AskMe is off and its button is hidden. Set it as a secret, never in a committed file |
 | `GRIDRC_ASKME_MODEL` | `claude-sonnet-5-5` | model AskMe calls |
 | `GRIDRC_ASKME_TOKENS` | 500000 | AskMe's budget per rolling five hours, shared by all visitors, in input-token equivalents (output counts 5x, cache writes 1.25x, cache reads 0.1x); about $1 at Sonnet 5.5 prices |
@@ -443,7 +431,7 @@ This build is framed as a product seed for grid-interactive data center operator
 - **R49** OpenTelemetry instrumentation and a `/metrics` endpoint. No full Prometheus or Grafana stack is hosted.
 - **R50** SQLite per workspace, seeded from versioned JSON fixtures. The same fixtures are the import and export format.
 - **R51** React and TypeScript frontend, with graph views for the control structure and traceability, and live updates over SSE.
-- **R52** Hosted on Railway (owner decision, 2026-12-01; Fly.io was the original choice) as one small service with a volume. A Dockerfile gives a one-command local run.
+- **R52** Hosted on Google Cloud Run (owner decision, 2026-12-03) as one small instance with no disk: workspaces live in memory, reset on a restart or deploy, and the app tells visitors so (`GRIDRC_EPHEMERAL`). A Dockerfile gives a one-command local run.
 - **R53** No login and no credentials. A password-less persona picker (R62) is held per browser within a workspace. Each evaluator gets an unguessable workspace link holding their own copy of the seed, with a reset. One workspace's edits never reach another.
 - **R54** No real integrations. Modbus and DNP3 traffic is simulated in-process, and no protocol traffic leaves the process.
   - NATS is a real NATS server embedded in-process with no network listener. It runs in lockstep with the simulator's virtual clock, so every timeout, ack deadline and retry is measured in virtual time.
@@ -505,7 +493,7 @@ Front-door re-review, run `run-1793743949070-362f`:
 
 ## Architecture
 
-**Drivers.** Domain plausibility and hard-rule enforcement (R10, R37, R65) matter more than feature breadth; the hero (STPA model, tier engine, chaos-twin simulator, fidelity gating) must stay deep even if support modules get cut (R41). The hosted target is one small Fly.io machine (R52, Q1-ST-02), so the design optimizes for a single low-memory binary over a service mesh. Determinism is load-bearing: the same seed must always produce the same trace (R18, R54). The whole app must run two ways with no drift between them: `docker run`/`go run` locally and the hosted URL (R42).
+**Drivers.** Domain plausibility and hard-rule enforcement (R10, R37, R65) matter more than feature breadth; the hero (STPA model, tier engine, chaos-twin simulator, fidelity gating) must stay deep even if support modules get cut (R41). The hosted target is one small Cloud Run instance (R52, Q1-ST-02), so the design optimizes for a single low-memory binary over a service mesh. Determinism is load-bearing: the same seed must always produce the same trace (R18, R54). The whole app must run two ways with no drift between them: `docker run`/`go run` locally and the hosted URL (R42).
 
 **Boundaries.** The app owns the entire chain end to end: hazard model, simulator, evaluators, SLOs, incidents, evidence, and workspace/persona state. It has no live external system at runtime — no real Modbus/DNP3/IEC 61850 endpoint, no paging integration, no hosted Prometheus/Grafana (R38, R49, R54). It touches the outside world only through files: OpenSLO v1 and Prometheus rule exports (R26, R48), and JSON/CSV/COMTRADE import-export on the seed's versioned schema (R35, R50, R64). The only external actor is the evaluator's browser, reaching the app with no login (R53).
 
@@ -533,8 +521,8 @@ React/TypeScript frontend (R51): a route-based shell, graph views for the contro
 **Interfaces.** A REST JSON API, one resource per entity plus action endpoints (confirm tier, run experiment, promote, re-analyse, reset), every write going through the domain layer's validation (R35). One SSE stream per workspace for recompute and job-progress events. Import/export on the versioned JSON/CSV seed schema, with COMTRADE additionally for disturbance traces (R64). Internal NATS subjects, one prefix per workspace, carrying simulator-to-evaluator telemetry and injected faults — never exposed outside the process (R54). OpenSLO v1 YAML and Prometheus rule YAML as generated files, not endpoints (R26).
 
 **Decisions.**
-- Single Go binary with embedded NATS and SQLite, over a multi-service layout: fits the one small Fly.io machine (R52); a service mesh would cost memory and operational surface the demo doesn't have.
-- SQLite via a pure-Go driver, over a cgo-based one: keeps the single-binary cross-compile simple for the Fly.io image and local `go run`.
+- Single Go binary with embedded NATS and SQLite, over a multi-service layout: fits the one small Cloud Run instance (R52); a service mesh would cost memory and operational surface the demo doesn't have.
+- SQLite via a pure-Go driver, over a cgo-based one: keeps the single-binary cross-compile simple for the container image and local `go run`.
 - CUE for specs, over YAML plus hand-rolled validation: one language gives schema, validation and the OpenSLO/Prometheus export in one step (R48).
 - A headless graph-layout library driving plain SVG, over a full graph-UI framework's default chrome: keeps the Grafana/Linear density this product commits to (see UI direction) and keeps full keyboard support reachable (R57).
 - SSE, over WebSockets: every update flows server-to-client only (recompute pushes); SSE is the simpler fit for one small machine.
@@ -544,9 +532,9 @@ React/TypeScript frontend (R51): a route-based shell, graph views for the contro
 - The workspace middleware in `internal/workspace` enforces the 5MB import-size cap and the 60-edits-per-minute-per-workspace rate limit at the API boundary, before a request reaches the domain layer, so a refusal there never depends on the write path (R61).
 - Each workspace's SQLite handle and in-memory caches (parsed CUE specs, cached traces, the dependency graph) are opened on first use and evicted under LRU pressure, sized so 5 concurrently active workspaces stay under the hosted 512MB ceiling (R61); local mode runs under no such ceiling.
 
-**Cross-cutting.** No auth: a password-less persona picker held per browser, scoped to one workspace link (R53, R62). Edit rights are enforced server-side by persona role: the UI hides any control a persona cannot use (R63), and the server still refuses an API or import attempt at that same action with a visible refusal naming the rule, whether or not the UI ever offered the control. Errors are typed refusals carrying a rule ID and the fix, not generic 4xxs (R37). Configuration is twelve-factor env vars (port, data directory, workspace caps, rate limits, job concurrency), the same binary configured differently for local and Fly.io, and designed to still make sense on a future EKS/EKS-A target without being deployed there (Q1-ST-02). OpenTelemetry spans and metrics on every handler and simulation run, plus a `/metrics` endpoint; no hosted Prometheus/Grafana (R49). Testability: one injectable clock (no `time.Now` in sim/evaluator/tier code), seeded deterministic randomness, and a known-good/known-bad self-test per assertion (R21).
+**Cross-cutting.** No auth: a password-less persona picker held per browser, scoped to one workspace link (R53, R62). Edit rights are enforced server-side by persona role: the UI hides any control a persona cannot use (R63), and the server still refuses an API or import attempt at that same action with a visible refusal naming the rule, whether or not the UI ever offered the control. Errors are typed refusals carrying a rule ID and the fix, not generic 4xxs (R37). Configuration is twelve-factor env vars (port, data directory, workspace caps, rate limits, job concurrency), the same binary configured differently for local and Cloud Run, and designed to still make sense on a future EKS/EKS-A target without being deployed there (Q1-ST-02). OpenTelemetry spans and metrics on every handler and simulation run, plus a `/metrics` endpoint; no hosted Prometheus/Grafana (R49). Testability: one injectable clock (no `time.Now` in sim/evaluator/tier code), seeded deterministic randomness, and a known-good/known-bad self-test per assertion (R21).
 
-**Deployment.** A Dockerfile builds the Go binary and the Vite/React build into one image; locally that is `docker run`, or `go run` plus `npm run dev` (R42). The same image runs on one small Fly.io machine with a persistent volume holding the per-workspace SQLite files (R52). A nightly-plus-boot job evicts idle workspaces past 30 days with a 7-day export notice, enforces the 50-stored-workspace cap with "keep" pins exempted, and runs the global two-job simulation queue (R61).
+**Deployment.** A Dockerfile builds the Go binary and the Vite/React build into one image; locally that is `docker run`, or `go run` plus `npm run dev` (R42). The same image runs on one small Cloud Run instance; its filesystem is held in memory, so the per-workspace SQLite files last until the next restart or deploy, and the app says so (R52). A nightly-plus-boot job evicts idle workspaces past 30 days with a 7-day export notice, enforces the 50-stored-workspace cap with "keep" pins exempted, and runs the global two-job simulation queue (R61).
 
 ## UX flows
 
@@ -640,6 +628,8 @@ None.
 
 <document path="docs/product/05-implementation.md">
 # Implementation record: guided-build
+
+> Hosting changed after this record was written: the demo runs on Google Cloud Run, and `fly.toml` has been removed. See the README for how it is deployed now.
 
 The close step wrote this from each build step's final summary in its transcript and the commits the runner recorded at the end of that step. It is a record of the run: the runner never passes it to a builder.
 
@@ -847,7 +837,7 @@ Testing found and I fixed real bugs:
 - docs/research/ : verified research; change only with an owner-approved research pass
 - docs/domains/ : this pack; change only through a reviewed ingest
 - fixtures/seed/ : edit only through the seed generator or in-app export
-- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Fly.io app
+- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Cloud Run service
 - Any real company, site, utility name or trademark
 <!-- Q1-NG-02 · round 1 -->
 - Final tier confirmation on a scenario. A named human always confirms.
@@ -860,7 +850,7 @@ Testing found and I fixed real bugs:
 - docs/research/ : verified research; change only with an owner-approved research pass
 - docs/domains/ : this pack; change only through a reviewed ingest
 - fixtures/seed/ : edit only through the seed generator or in-app export
-- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Fly.io app
+- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Cloud Run service
 - Any real company, site, utility name or trademark
 <!-- Q1-NG-02 -->
 - Final tier confirmation on a scenario. A named human always confirms.
@@ -940,7 +930,7 @@ Testing found and I fixed real bugs:
 ## architect
 ### Current
 <!-- Q1-ST-02 · round 1 -->
-- Hosted demo: one small Fly.io machine with a volume. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
+- Hosted demo: one small Google Cloud Run instance with no disk. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
 - Local: docker run, or go run plus npm run dev on a laptop.
 - Browsers: current Chrome, Firefox, Safari and Edge, desktop-first at 1280px and up.
 - Design for (not deployed in this project): cloud EKS plus on-prem EKS-A, which is why services stay twelve-factor and config-driven.
@@ -960,7 +950,7 @@ Testing found and I fixed real bugs:
 ### Rounds
 #### Round 1 · 2026-11-03 · reviewed by Brett Evans
 <!-- Q1-ST-02 -->
-- Hosted demo: one small Fly.io machine with a volume. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
+- Hosted demo: one small Google Cloud Run instance with no disk. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
 - Local: docker run, or go run plus npm run dev on a laptop.
 - Browsers: current Chrome, Firefox, Safari and Edge, desktop-first at 1280px and up.
 - Design for (not deployed in this project): cloud EKS plus on-prem EKS-A, which is why services stay twelve-factor and config-driven.

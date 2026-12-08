@@ -6,7 +6,7 @@
 - docs/research/ : verified research; change only with an owner-approved research pass
 - docs/domains/ : this pack; change only through a reviewed ingest
 - fixtures/seed/ : edit only through the seed generator or in-app export
-- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Fly.io app
+- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Cloud Run service
 - Any real company, site, utility name or trademark
 <!-- Q1-NG-02 · round 1 -->
 - Final tier confirmation on a scenario. A named human always confirms.
@@ -19,7 +19,7 @@
 - docs/research/ : verified research; change only with an owner-approved research pass
 - docs/domains/ : this pack; change only through a reviewed ingest
 - fixtures/seed/ : edit only through the seed generator or in-app export
-- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Fly.io app
+- Any real device, IP range, Modbus/DNP3/IEC 61850 endpoint, utility system or cloud account other than the demo's own Cloud Run service
 - Any real company, site, utility name or trademark
 <!-- Q1-NG-02 -->
 - Final tier confirmation on a scenario. A named human always confirms.
@@ -99,7 +99,7 @@
 ## architect
 ### Current
 <!-- Q1-ST-02 · round 1 -->
-- Hosted demo: one small Fly.io machine with a volume. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
+- Hosted demo: one small Google Cloud Run instance with no disk. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
 - Local: docker run, or go run plus npm run dev on a laptop.
 - Browsers: current Chrome, Firefox, Safari and Edge, desktop-first at 1280px and up.
 - Design for (not deployed in this project): cloud EKS plus on-prem EKS-A, which is why services stay twelve-factor and config-driven.
@@ -119,7 +119,7 @@
 ### Rounds
 #### Round 1 · 2026-11-03 · reviewed by Brett Evans
 <!-- Q1-ST-02 -->
-- Hosted demo: one small Fly.io machine with a volume. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
+- Hosted demo: one small Google Cloud Run instance with no disk. That shapes us toward a single binary, embedded NATS, SQLite per workspace, and low memory.
 - Local: docker run, or go run plus npm run dev on a laptop.
 - Browsers: current Chrome, Firefox, Safari and Edge, desktop-first at 1280px and up.
 - Design for (not deployed in this project): cloud EKS plus on-prem EKS-A, which is why services stay twelve-factor and config-driven.

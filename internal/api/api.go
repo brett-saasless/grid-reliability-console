@@ -84,9 +84,9 @@ type Config struct {
 	Jobs JobLookup
 	// AskMe answers questions about the app; nil when no API key is set.
 	AskMe *askme.Service
-	// TrustProxy reads the visitor's address from the hosting proxy's
-	// header (Fly-Client-IP, else the last X-Forwarded-For entry). Set it only
-	// behind a proxy that sets them, or visitors could forge their address.
+	// TrustProxy reads the visitor's address from the last X-Forwarded-For
+	// entry, the one the hosting proxy (Cloud Run) appends. Set it only behind
+	// a proxy that appends it, or visitors could forge their address.
 	TrustProxy bool
 	// Ephemeral reports that workspaces are lost when the server restarts.
 	Ephemeral bool
@@ -865,9 +865,6 @@ func (l *limiter) allow(id string, now time.Time) bool {
 // clientIP is the visitor's address, for per-visitor limits.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
-		if ip := strings.TrimSpace(r.Header.Get("Fly-Client-IP")); ip != "" {
-			return ip
-		}
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			return strings.TrimSpace(parts[len(parts)-1]) // the entry the proxy added

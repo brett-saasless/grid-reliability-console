@@ -1,5 +1,7 @@
 # Implementation record: guided-build
 
+> Hosting changed after this record was written: the demo runs on Google Cloud Run, and `fly.toml` has been removed. See the README for how it is deployed now.
+
 The close step wrote this from each build step's final summary in its transcript and the commits the runner recorded at the end of that step. It is a record of the run: the runner never passes it to a builder.
 
 - run id: run-1793758177311-3181

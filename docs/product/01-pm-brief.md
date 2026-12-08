@@ -213,7 +213,7 @@ This build is framed as a product seed for grid-interactive data center operator
 - **R49** OpenTelemetry instrumentation and a `/metrics` endpoint. No full Prometheus or Grafana stack is hosted.
 - **R50** SQLite per workspace, seeded from versioned JSON fixtures. The same fixtures are the import and export format.
 - **R51** React and TypeScript frontend, with graph views for the control structure and traceability, and live updates over SSE.
-- **R52** Hosted on Railway (owner decision, 2026-12-01; Fly.io was the original choice) as one small service with a volume. A Dockerfile gives a one-command local run.
+- **R52** Hosted on Google Cloud Run (owner decision, 2026-12-03) as one small instance with no disk: workspaces live in memory, reset on a restart or deploy, and the app tells visitors so (`GRIDRC_EPHEMERAL`). A Dockerfile gives a one-command local run.
 - **R53** No login and no credentials. A password-less persona picker (R62) is held per browser within a workspace. Each evaluator gets an unguessable workspace link holding their own copy of the seed, with a reset. One workspace's edits never reach another.
 - **R54** No real integrations. Modbus and DNP3 traffic is simulated in-process, and no protocol traffic leaves the process.
   - NATS is a real NATS server embedded in-process with no network listener. It runs in lockstep with the simulator's virtual clock, so every timeout, ack deadline and retry is measured in virtual time.

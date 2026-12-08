@@ -48,7 +48,7 @@ const (
 	// touched, which is more than the child's resident memory: a real SLO
 	// compile measured 26 MB RSS, but under a 96 MiB cap about one child in
 	// four died at startup on Linux. At 128 MiB it starts every time. With the
-	// server under GOMEMLIMIT=300MiB (fly.toml) and validatorSlots children,
+	// server under GOMEMLIMIT=300MiB (the Cloud Run deploy) and validatorSlots children,
 	// the address-space worst case is 300 + 2 x 128 = 556 MiB; resident memory
 	// stays far below that on the 512 MB hosted machine.
 	childDataLimit = 128 << 20 // RLIMIT_DATA, bytes

@@ -8,7 +8,7 @@ The app follows one chain from hazard to evidence:
 
 control structure → unsafe control action → loss scenario → human-confirmed test tier → simulator experiment → temporal assertion result → design change → evidence
 
-**Live demo:** https://gridrc-demo-966316922435.us-west1.run.app (Google Cloud Run). It opens in seconds, with AskMe on. That server keeps no disk, so workspaces reset whenever it restarts or sleeps after about 15 quiet minutes; visitors tick an acknowledgement before starting one, and Export in Settings keeps a copy.
+**Live demo:** https://gridrc-demo-966316922435.us-west1.run.app (Google Cloud Run). It opens in seconds, with AskMe on. That server keeps no disk, so workspaces reset whenever it restarts or is redeployed; visitors tick an acknowledgement before starting one, and Export in Settings keeps a copy.
 
 ## For evaluators
 
@@ -44,7 +44,6 @@ Every workspace starts with seven fictional personas, one per role. Names are ch
 | Docker | `docker build -t gridrc . && docker run -p 8080:8080 -v gridrc:/data gridrc` | http://localhost:8080 |
 | Dev | `make dev` (Go API on :8080 + Vite on :5173, proxied) | http://localhost:5173 |
 | Live demo (Cloud Run) | already running; see [Hosted on Cloud Run](#hosted-on-cloud-run-the-live-demo) | https://gridrc-demo-966316922435.us-west1.run.app |
-| Hosted (Railway) | Deploy this repo on Railway; see [Hosted on Railway](#hosted-on-railway) | the Railway URL |
 
 Requirements: Go 1.26 and Node 24.
 
@@ -52,29 +51,18 @@ The front door at `/` introduces both apps. Press **Start my workspace** on the 
 
 ### Hosted on Cloud Run (the live demo)
 
-The live demo runs on Google Cloud Run's free tier, built from this repository's `Dockerfile`:
+The live demo runs on Google Cloud Run, built from this repository's `Dockerfile`:
 
 ```bash
-gcloud run deploy gridrc-demo --source . --region us-west1 --allow-unauthenticated --max-instances 1 --min-instances 0 --no-cpu-throttling --execution-environment gen2 --cpu 1 --memory 512Mi --set-env-vars GRIDRC_MODE=hosted,GRIDRC_DATA_DIR=/data,GRIDRC_TRUST_PROXY=1,GRIDRC_EPHEMERAL=1,GOMEMLIMIT=300MiB
+gcloud run deploy gridrc-demo --source . --region us-west1 --allow-unauthenticated --max-instances 1 --min-instances 1 --no-cpu-throttling --execution-environment gen2 --cpu 1 --memory 512Mi --set-env-vars GRIDRC_MODE=hosted,GRIDRC_DATA_DIR=/data,GRIDRC_TRUST_PROXY=1,GRIDRC_EPHEMERAL=1,GOMEMLIMIT=300MiB
 ```
 
 AskMe's key is then attached from Secret Manager with `--set-secrets`, mapping the `GRIDRC_ASKME_API_KEY` variable to the latest version of the secret `gridaskme`.
 
-- **One instance, scaled to zero when idle.** The first visit after a quiet spell waits a few seconds for it to start.
-- **No disk.** Cloud Run's filesystem does not survive a restart, a deploy, or scaling to zero after about 15 quiet minutes, so every workspace is wiped then. `GRIDRC_EPHEMERAL=1` makes the app say so: the landing page asks visitors to acknowledge the reset before starting, the workspace notice and Settings repeat it, and Export keeps a copy.
+- **One instance, kept warm.** `--min-instances 1` keeps one instance running, so no visitor waits for a cold start; it is billed while it runs. With `--min-instances 0` it scales to zero when idle, costs nothing then, and the first visit after a quiet spell waits a few seconds. `--max-instances 1` keeps it to one: workspaces live in that one process, so a second instance would split them.
+- **No disk.** Cloud Run's filesystem is held in memory and does not survive a restart or a deploy (or scaling to zero, with `--min-instances 0`), so every workspace is wiped then. `GRIDRC_EPHEMERAL=1` makes the app say so: the landing page asks visitors to acknowledge the reset before starting, the workspace notice and Settings repeat it, and Export keeps a copy.
 - **Workspace gone.** If a page is open when its workspace is wiped, the next request is refused with `workspace.not-found`; the app then shows a notice explaining the reset, with a **Start a new workspace** button, and AskMe says the same instead of failing silently.
 - **AskMe's key** lives in Secret Manager (`gridaskme`), readable only by the service's account; a $1 budget alert watches the project.
-
-### Hosted on Railway
-
-`railway.json` builds the `Dockerfile`, runs one replica and health-checks `/readyz`. In the Railway dashboard:
-
-1. **New project → Deploy from GitHub repo**, and pick this repository (grant Railway's GitHub app access if it is private).
-2. **Add a Volume** to the service, mounted at `/data`. Workspaces are SQLite files there; without it they vanish on every deploy.
-3. **Variables:** `GRIDRC_MODE=hosted`, `GRIDRC_DATA_DIR=/data`, `GOMEMLIMIT=300MiB`, `GRIDRC_TRUST_PROXY=1`. The other variables have sensible defaults (see the table below). Railway sets `PORT` itself. For AskMe, also add `GRIDRC_ASKME_API_KEY` as a sealed variable.
-4. **Settings → Networking → Generate Domain.**
-
-Keep it at **one replica**: workspaces live on one volume with in-memory state, so a second replica would split them. The memory settings assume about 512 MB; raise `GOMEMLIMIT` on a larger plan. `fly.toml` is an alternative host config.
 
 ### AskMe
 
@@ -116,7 +104,7 @@ Every variable is read once at startup. A malformed or out-of-range value stops 
 | `GRIDRC_EDITS_PER_MINUTE` | 60 | per-workspace write limit (hosted only) |
 | `GRIDRC_IMPORT_MAX_MB` | 5 | import size cap |
 | `GRIDRC_EPHEMERAL` | false | the data directory does not survive a restart (Cloud Run): the UI says workspaces reset instead of promising the idle period |
-| `GRIDRC_TRUST_PROXY` | false | read the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Railway or Fly |
+| `GRIDRC_TRUST_PROXY` | false | read the visitor's address from the host's proxy headers for per-visitor limits; set it only behind Cloud Run or another proxy that appends the visitor's address to `X-Forwarded-For`, or visitors could forge it |
 | `GRIDRC_ASKME_API_KEY` | unset | Anthropic API key for AskMe; unset means AskMe is off and its button is hidden. Set it as a secret, never in a committed file |
 | `GRIDRC_ASKME_MODEL` | `claude-sonnet-5-5` | model AskMe calls |
 | `GRIDRC_ASKME_TOKENS` | 500000 | AskMe's budget per rolling five hours, shared by all visitors, in input-token equivalents (output counts 5x, cache writes 1.25x, cache reads 0.1x); about $1 at Sonnet 5.5 prices |

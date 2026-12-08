@@ -53,9 +53,11 @@ func TestClientIP(t *testing.T) {
 	if got := trusted.clientIP(r); got != "2.2.2.2" {
 		t.Fatalf("X-Forwarded-For: got %s, want the entry the proxy added", got)
 	}
+	// Cloud Run never sets Fly-Client-IP, so a visitor could forge it to
+	// dodge the per-visitor limits: it must be ignored.
 	r.Header.Set("Fly-Client-IP", "3.3.3.3")
-	if got := trusted.clientIP(r); got != "3.3.3.3" {
-		t.Fatalf("Fly-Client-IP: got %s", got)
+	if got := trusted.clientIP(r); got != "2.2.2.2" {
+		t.Fatalf("a forged Fly-Client-IP was used: %s", got)
 	}
 }
 
