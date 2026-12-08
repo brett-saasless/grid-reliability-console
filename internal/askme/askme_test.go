@@ -23,7 +23,13 @@ func TestKnowledgeIsCurrent(t *testing.T) {
 	if !bytes.Equal(got, []byte(Knowledge)) {
 		t.Fatal("internal/askme/knowledge.md is out of date; run make askme")
 	}
-	for _, private := range []string{"00-role-research.md](", "cost.json", "run-log.json", "/Users/", "brettevanssf", "@saasless", "sk-ant-", "GRIDRC_ASKME_API_KEY="} {
+	// The owner's username and mail domain are spelled backwards, so this file
+	// does not itself carry them into the public repo (as internal/bannednames does).
+	banned := []string{"00-role-research.md](", "cost.json", "run-log.json", "/Users/", "sk-ant-", "GRIDRC_ASKME_API_KEY="}
+	for _, w := range []string{"fssnavetterb", "sselsaas@"} {
+		banned = append(banned, reverse(w))
+	}
+	for _, private := range banned {
 		if strings.Contains(Knowledge, private) {
 			t.Errorf("knowledge pack contains %q, which must not reach the public chat", private)
 		}
@@ -304,4 +310,12 @@ func TestInstructionsCoverBothApps(t *testing.T) {
 			t.Errorf("instructions missing %q", want)
 		}
 	}
+}
+
+func reverse(s string) string {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
 }
